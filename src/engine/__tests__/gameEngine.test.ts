@@ -1,0 +1,250 @@
+import { describe, expect, it } from 'vitest';
+import { createInitialGameState, SAVE_VERSION } from '../../data/initialData';
+import { buildPromotionLogoGrid, buildWrestlerPixelGrid } from '../pixelRenderer';
+import {
+  advanceTournamentMatch,
+  createTournament,
+  getPairKey,
+  runShowAndAdvanceWeek,
+  predictSlotRating,
+} from '../simulationEngine';
+import { evaluateContractOffer, startNegotiationForProspect } from '../contractEngine';
+import { buildWrestlerDialogueGraph, evaluateConditionExpr } from '../dialogueEngine';
+import { migrateGameState } from '../saveSystem';
+
+describe('Pixel-Art Renderer & Logo Builder', () => {
+  it('renders 24x24 pixel grids across all animation states, masks, and hairstyles', () => {
+    const state = createInitialGameState();
+    const baseDna = state.roster[0].sprite;
+
+    for (const anim of [
+      'idle',
+      'taunt',
+      'attack',
+      'hit',
+      'victory',
+      'move_aerial',
+      'move_slam',
+      'move_submission',
+    ] as const) {
+      const grid = buildWrestlerPixelGrid({ dna: baseDna, state: anim, frame: 1, isChampion: true });
+      expect(grid.w).toBe(24);
+      expect(grid.h).toBe(24);
+      expect(grid.grid.flat().filter(Boolean).length).toBeGreaterThan(40);
+    }
+
+    for (const headgear of [
+      'oni_mask',
+      'phantom_mask',
+      'bandana_mask',
+      'cyber_helmet',
+      'afro',
+      'undercut',
+      'twin_braids',
+    ] as const) {
+      const grid = buildWrestlerPixelGrid({
+        dna: { ...baseDna, headgear },
+        state: 'taunt',
+        frame: 0,
+      });
+      expect(grid.grid.flat().filter(Boolean).length).toBeGreaterThan(40);
+    }
+  });
+
+  it('builds 16x16 promotion logos from shapes and custom 8x8 pixel grids', () => {
+    const shieldLogo = buildPromotionLogoGrid({
+      shape: 'shield',
+      primary: '#dc2626',
+      secondary: '#facc15',
+      accent: '#0f172a',
+    });
+    expect(shieldLogo.w).toBe(16);
+    expect(shieldLogo.h).toBe(16);
+    expect(shieldLogo.grid.flat().filter(Boolean).length).toBeGreaterThan(30);
+
+    const customPixels = Array.from({ length: 8 }, (_, r) =>
+      Array.from({ length: 8 }, (_, c) => (r === c ? '#facc15' : ''))
+    );
+    const customLogo = buildPromotionLogoGrid({
+      shape: 'custom',
+      primary: '#dc2626',
+      secondary: '#facc15',
+      accent: '#0f172a',
+      customPixels,
+    });
+    expect(customLogo.grid.flat().filter(Boolean).length).toBeGreaterThan(20);
+  });
+});
+
+describe('Zero-to-Hero & Promoter Simulation Engine', () => {
+  it('starts from zero in backyard tier with no TV deal and vacant championship, then crowns inaugural champ', () => {
+    const state = createInitialGameState('Ring Belakang', 'Coach Arya', undefined, {
+      startingTier: 'backyard',
+    });
+
+    expect(state.venueTier).toBe('backyard');
+    expect(state.tvDealPerWeek).toBe(0);
+    expect(state.championId).toBeNull();
+    expect(state.roster.length).toBe(4);
+
+    const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.6);
+    expect(report.tvRevenue).toBe(0);
+    expect(report.tvViewers).toBe(0);
+    expect(report.results[1].titleChanged).toBe(true);
+    expect(nextState.championId).toBe(state.roster[0].id);
+  });
+
+  it('simulates established show, advances week, updates storyline heat, and tracks scouting', () => {
+    const state = createInitialGameState('NPW', 'Coach Arya', undefined, {
+      startingTier: 'established',
+    });
+    const predicted = predictSlotRating(
+      state.bookingCard[2],
+      state.roster,
+      state.storylines,
+      state.facilities.productionLevel
+    );
+    expect(predicted).toBeGreaterThanOrEqual(1.0);
+    expect(predicted).toBeLessThanOrEqual(5.0);
+
+    const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.5);
+    expect(nextState.week).toBe(2);
+    expect(report.results.length).toBe(3);
+    expect(report.overallRating).toBeGreaterThan(1.5);
+    expect(nextState.showHistory.length).toBe(1);
+
+    const st1Before = state.storylines.find((s) => s.id === 'st-1')!;
+    const st1After = nextState.storylines.find((s) => s.id === 'st-1')!;
+    expect(st1After.heat).toBeGreaterThan(st1Before.heat);
+
+    const indoProspectBefore = state.prospects.find((p) => p.region === 'Indonesia')!;
+    const indoProspectAfter = nextState.prospects.find((p) => p.id === indoProspectBefore.id)!;
+    expect(indoProspectAfter.scoutProgress).toBeGreaterThan(indoProspectBefore.scoutProgress);
+  });
+
+  it('handles championship title changes when titleOnTheLine is true', () => {
+    const state = createInitialGameState('NPW', 'Coach Arya', undefined, {
+      startingTier: 'established',
+    });
+    state.bookingCard[2].titleOnTheLine = true;
+    state.bookingCard[2].winnerSide = 'B';
+
+    const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.9);
+    const mainEventRes = report.results[2];
+    expect(mainEventRes.titleChanged).toBe(true);
+    expect(nextState.championId).toBe('w-kurogane');
+  });
+});
+
+describe('Contract Negotiation Engine', () => {
+  it('accepts fair offers and walks away when patience runs out', () => {
+    const state = createInitialGameState();
+    const prospect = state.prospects[0];
+    const session = startNegotiationForProspect(prospect);
+
+    const accepted = evaluateContractOffer(
+      session,
+      {
+        weeklyWage: prospect.desiredWage + 200,
+        signingBonus: 1500,
+        weeks: 24,
+        role: prospect.desiredRole,
+        clauses: prospect.desiredClauses,
+      },
+      state.cash + 50000
+    );
+    expect(accepted.status).toBe('accepted');
+
+    let lowball = session;
+    for (let i = 0; i < 4 && lowball.status === 'active'; i++) {
+      lowball = evaluateContractOffer(
+        lowball,
+        {
+          weeklyWage: 500,
+          signingBonus: 0,
+          weeks: 48,
+          role: 'Opener',
+          clauses: [],
+        },
+        state.cash
+      );
+    }
+    expect(lowball.status).toBe('walked_away');
+  });
+});
+
+describe('Dialogue & Save Migration', () => {
+  it('evaluates dialogue conditions and includes backyard context options when no TV deal', () => {
+    const state = createInitialGameState('Ring Belakang', 'Coach Arya', undefined, {
+      startingTier: 'backyard',
+    });
+    const graph = buildWrestlerDialogueGraph(state.roster[0], {
+      promotionName: state.promotionName,
+      tvDealPerWeek: state.tvDealPerWeek,
+      prestige: state.prestige,
+    });
+    expect(graph.vars.no_tv).toBe(true);
+    expect(graph.nodes[graph.start].choices?.length).toBeGreaterThan(3);
+    expect(evaluateConditionExpr('!has_promise', { has_promise: false })).toBe(true);
+    expect(evaluateConditionExpr('!has_promise', { has_promise: true })).toBe(false);
+  });
+
+  it('migrates v1 saves to v4 and refuses future-version saves', () => {
+    const state = createInitialGameState('Liga Garuda', 'Coach Bintang', {
+      nationality: 'Jepang',
+      backgroundStyle: 'Striker',
+    });
+    const v1Legacy = { ...state, version: 1 } as Record<string, unknown>;
+    delete v1Legacy.promoterProfile;
+    delete v1Legacy.logo;
+    delete v1Legacy.championships;
+    delete v1Legacy.factions;
+    const migrated = migrateGameState(v1Legacy);
+    expect(migrated).not.toBeNull();
+    expect(migrated?.version).toBe(SAVE_VERSION);
+    expect(migrated?.promoterProfile.name).toBe('Coach Bintang');
+    expect(migrated?.logo.shape).toBeDefined();
+    expect(migrated?.championships.length).toBe(3);
+    expect(migrated?.rivalPromotions.length).toBe(3);
+
+    const future = { ...state, version: SAVE_VERSION + 5 };
+    expect(migrateGameState(future)).toBeNull();
+  });
+
+  it('runs 4-wrestler knockout tournament, tag chemistry, PPV press conference, and sponsors', () => {
+    const state = createInitialGameState('NPW', 'Coach Arya', undefined, {
+      startingTier: 'established',
+    });
+
+    // Tournament bracket test
+    const ids = state.roster.slice(0, 4).map((w) => w.id);
+    let tourn = createTournament('Piala Garuda', 4, ids, 'title-world');
+    expect(tourn.matches.length).toBe(3);
+    tourn = advanceTournamentMatch(tourn, 'tm-r1-0', ids[0], 4.0);
+    tourn = advanceTournamentMatch(tourn, 'tm-r1-1', ids[2], 3.8);
+    expect(tourn.currentRound).toBe(2);
+    tourn = advanceTournamentMatch(tourn, 'tm-r2-0', ids[0], 4.5);
+    expect(tourn.active).toBe(false);
+    expect(tourn.winnerId).toBe(ids[0]);
+
+    // Tag Team Chemistry & PPV Press Conference
+    state.week = 4; // PPV week
+    state.bookingCard[0] = {
+      id: 'slot-tag',
+      slotIndex: 0,
+      isMainEvent: false,
+      matchType: 'Tag Team 2v2',
+      participantIds: [ids[0], ids[1], ids[2], ids[3]],
+      winnerSide: 'A',
+      finish: 'Clean Pinfall',
+      intensity: 'Normal',
+      titleOnTheLine: true,
+      targetTitleId: 'title-tag',
+    };
+    const { nextState } = runShowAndAdvanceWeek(state, () => 0.5);
+    expect(nextState.tagChemistry[getPairKey(ids[0], ids[1])]).toBeGreaterThan(0);
+    expect(nextState.pendingPress?.length).toBeGreaterThan(0);
+    expect(nextState.championships.find((c) => c.id === 'title-tag')?.holderIds).toEqual([ids[0], ids[1]]);
+    expect(Object.keys(nextState.merchSalesByWrestler).length).toBeGreaterThan(0);
+  });
+});
