@@ -9,6 +9,8 @@ import {
   MoveAnimType,
   PixelAnimationState,
   PressQuestion,
+  ScheduledEvent,
+  ScheduledEventType,
   ShowReport,
   SimulatedSlotResult,
   Storyline,
@@ -17,13 +19,6 @@ import {
   Wrestler,
   WrestlerAttributes,
 } from '../types/game';
-
-export interface MatchOutcomeOverride {
-  winnerSide: 'A' | 'B' | 'Draw';
-  finish?: MatchFinish;
-  rating?: number;
-  narrative?: MatchNarrativeStep[];
-}
 import {
   calculateOverall,
   generateRandomProspect,
@@ -31,6 +26,20 @@ import {
   getPromoScore,
 } from './wrestlerUtils';
 import { SPONSOR_CATALOG, TV_DEAL_CATALOG } from '../data/initialData';
+import {
+  addDays,
+  diffDays,
+  getDefaultEventName,
+  getNextScheduledEvent,
+  INITIAL_GAME_DATE,
+} from './calendarUtils';
+
+export interface MatchOutcomeOverride {
+  winnerSide: 'A' | 'B' | 'Draw';
+  finish?: MatchFinish;
+  rating?: number;
+  narrative?: MatchNarrativeStep[];
+}
 
 export function getPairKey(idA: string, idB: string): string {
   return [idA, idB].sort().join('|');
@@ -371,14 +380,271 @@ export function buildSlotNarrative(
   return steps;
 }
 
+const STAT_LABELS: Record<keyof WrestlerAttributes, string> = {
+  brawl: 'Brawl',
+  technical: 'Teknik',
+  aerial: 'Aerial',
+  stamina: 'Stamina',
+  mic: 'Mic',
+  psychology: 'Psikologi',
+  starPower: 'Star Power',
+};
+
+function processWeekRollover(next: GameState, newInbox: InboxMessage[], rng: () => number) {
+  next.week += 1;
+  if (next.week > 48) {
+    const woty = [...next.roster].sort((a, b) => b.wins * 3 + b.popularity - (a.wins * 3 + a.popularity))[0];
+    const foty = [...next.storylines].sort((a, b) => b.heat - a.heat)[0];
+    next.seasonAwards.unshift({
+      season: next.season,
+      wrestlerOfYearName: woty?.name ?? 'Belum Ada',
+      matchOfYearSummary: next.bestMatchThisSeason?.summary ?? `${next.promotionShort} Musim ${next.season}`,
+      matchOfYearRating: next.bestMatchThisSeason?.rating ?? 3.5,
+      feudOfYearTitle: foty?.title ?? 'Rivalitas Pembuka',
+    });
+    next.bestMatchThisSeason = null;
+    next.week = 1;
+    next.season += 1;
+  }
+
+  // Weekly injury recovery, contract tick, promise deadlines
+  for (const w of next.roster) {
+    if (w.injuredWeeks > 0) {
+      w.injuredWeeks = Math.max(0, w.injuredWeeks - 1);
+      w.condition = Math.min(100, w.condition + 10 + next.facilities.medicalBayLevel * 2);
+    }
+
+    w.contract.weeksRemaining = Math.max(0, w.contract.weeksRemaining - 1);
+    if (w.contract.weeksRemaining === 4) {
+      newInbox.push({
+        id: `msg-exp-${next.week}-${w.id}`,
+        week: next.week,
+        sender: 'Departemen Kontrak',
+        senderWrestlerId: w.id,
+        category: 'Kontrak',
+        title: `Kontrak ${w.name} Segera Habis!`,
+        body: `Kontrak ${w.name} tinggal 4 minggu lagi. Segera negosiasi perpanjangan sebelum promotor saingan membajaknya.`,
+        read: false,
+        actionTab: 'roster',
+        actionWrestlerId: w.id,
+      });
+    } else if (w.contract.weeksRemaining === 0) {
+      w.contract.weeksRemaining = 2;
+      w.morale = Math.max(10, w.morale - 12);
+      newInbox.push({
+        id: `msg-exp0-${next.week}-${w.id}`,
+        week: next.week,
+        sender: w.name,
+        senderWrestlerId: w.id,
+        category: 'Kontrak',
+        title: `URGENT: Kontrak ${w.name} Jatuh Tempo`,
+        body: `Saya tampil dengan perpanjangan darurat 2 minggu, tapi moral saya turun. Saya butuh kontrak baru sekarang juga!`,
+        read: false,
+        actionTab: 'roster',
+        actionWrestlerId: w.id,
+      });
+    }
+
+    for (const p of w.promises) {
+      if (!p.fulfilled && next.week >= p.deadlineWeek) {
+        p.fulfilled = true;
+        w.morale = Math.max(10, w.morale - 16);
+        newInbox.push({
+          id: `msg-prom-${next.week}-${w.id}-${p.id}`,
+          week: next.week,
+          sender: w.name,
+          senderWrestlerId: w.id,
+          category: 'Backstage',
+          title: `Janji Dilanggar: ${w.name} Kecewa`,
+          body: `Bos, batas waktu janji "${p.description}" sudah lewat dan tidak terealisasi. Kepercayaan saya menurun.`,
+          read: false,
+          actionTab: 'roster',
+          actionWrestlerId: w.id,
+        });
+      }
+    }
+
+    // Poaching rumor
+    if (w.contract.weeksRemaining <= 4 && w.popularity >= 65 && !next.poachedAlerts[w.id] && rng() < 0.35) {
+      const rival = next.rivalPromotions[Math.floor(rng() * next.rivalPromotions.length)];
+      if (rival) {
+        const rivalBid = Math.round(w.contract.weeklyWage * 1.22);
+        next.poachedAlerts[w.id] = rivalBid;
+        next.dirtsheet.unshift({
+          id: `ds-poach-${next.week}-${w.id}`,
+          week: next.week,
+          tag: 'Bursa',
+          headline: `Rumor Bursa: ${rival.short} Incar ${w.name}!`,
+          summary: `${rival.name} dilaporkan siap menawar $${rivalBid}/minggu untuk membajak ${w.name} saat kontraknya habis.`,
+        });
+      }
+    }
+  }
+
+  for (const s of next.storylines) {
+    if (!s.active) continue;
+    s.weeksActive += 1;
+    if (s.weeksActive >= 3 && s.phase === 'Setup') s.phase = 'Eskalasi';
+    if (s.weeksActive >= 5 && s.phase === 'Eskalasi') s.phase = 'Klimaks';
+  }
+
+  // Keep rival promotions simulated weekly
+  for (const rival of next.rivalPromotions) {
+    const rRating = Number((2.6 + (rival.prestige / 100) * 1.4 + (rng() - 0.5) * 0.6).toFixed(2));
+    rival.lastShowRating = Math.min(5.0, Math.max(1.8, rRating));
+    rival.fans = Math.max(1000, rival.fans + Math.round((rival.lastShowRating - 2.6) * 450));
+    if (rival.lastShowRating >= 3.8 && rng() < 0.35) {
+      rival.prestige = Math.min(99, rival.prestige + 1);
+    }
+  }
+}
+
+/**
+ * Advances preparation calendar by `days` days without forcing a show.
+ * Runs daily training, condition recovery, scouting progress, and advances week only when crossing a 7-day boundary.
+ */
+export function advancePreparationDays(
+  state: GameState,
+  days = 1,
+  rng: () => number = Math.random
+): { nextState: GameState; summaryLines: string[]; weekCrossed: boolean } {
+  const next = structuredClone(state) as GameState;
+  const newInbox: InboxMessage[] = [];
+  const summaryLines: string[] = [];
+  let weekCrossed = false;
+
+  const baseDate = INITIAL_GAME_DATE;
+
+  for (let d = 0; d < days; d++) {
+    const prevDate = next.currentDate || INITIAL_GAME_DATE;
+    const nextDate = addDays(prevDate, 1);
+    next.currentDate = nextDate;
+
+    // 1. Daily Wrestler Training & Recovery
+    const facilityMult = 1 + (next.facilities.trainingCenterLevel - 1) * 0.22;
+    const medBonus = next.facilities.medicalBayLevel;
+
+    for (const w of next.roster) {
+      if (w.injuredWeeks > 0) {
+        w.condition = Math.min(100, w.condition + 4 + medBonus);
+        continue;
+      }
+
+      if (w.trainingFocus === 'rest') {
+        w.condition = Math.min(100, w.condition + 7 + medBonus);
+        continue;
+      }
+
+      const ovr = calculateOverall(w.attributes);
+      const roomToGrow = Math.max(0, w.potential - ovr);
+      const intensityMult = w.trainingIntensity === 'intense' ? 1.55 : w.trainingIntensity === 'normal' ? 1.0 : 0.6;
+      const condImpact = w.trainingIntensity === 'intense' ? -2 : w.trainingIntensity === 'normal' ? -1 : 2;
+      w.condition = Math.min(100, Math.max(25, w.condition + condImpact));
+
+      if (roomToGrow > 0) {
+        const threshold = Math.min(0.42, 0.11 * intensityMult * facilityMult);
+        if (rng() < threshold) {
+          const statMap: Record<string, (keyof WrestlerAttributes)[]> = {
+            balanced: ['brawl', 'technical', 'aerial', 'psychology'],
+            brawl: ['brawl', 'stamina'],
+            technical: ['technical', 'psychology'],
+            aerial: ['aerial', 'stamina'],
+            mic: ['mic', 'starPower'],
+            conditioning: ['stamina'],
+          };
+          const keys = statMap[w.trainingFocus] || ['brawl'];
+          const chosenKey = keys[Math.floor(rng() * keys.length)];
+          if (w.attributes[chosenKey] < 99) {
+            w.attributes[chosenKey] = Math.min(99, w.attributes[chosenKey] + 1);
+            summaryLines.push(`${w.name} (+1 ${STAT_LABELS[chosenKey]})`);
+          }
+        }
+      }
+    }
+
+    // 2. Daily Scouting Progress
+    if (next.activeScoutRegion) {
+      const dailyScout = 6 + (next.facilities.scoutingNetworkLevel - 1) * 3;
+      for (const p of next.prospects) {
+        if (p.region === next.activeScoutRegion && p.scoutProgress < 100) {
+          const prevProg = p.scoutProgress;
+          p.scoutProgress = Math.min(100, p.scoutProgress + dailyScout);
+          if (prevProg < 100 && p.scoutProgress >= 100) {
+            newInbox.push({
+              id: `msg-scout-${next.currentDate}-${p.id}`,
+              week: next.week,
+              sender: 'Kepala Pemandu Bakat',
+              category: 'Scouting',
+              title: `Laporan Lengkap: ${p.name}`,
+              body: `Riset ${p.name} (${p.region}) mencapai 100%! Semua atribut dan tuntutan kontraknya kini terlihat jelas.`,
+              read: false,
+              actionTab: 'scouting',
+            });
+            summaryLines.push(`Scout selesai: ${p.name} 100%`);
+          }
+        }
+      }
+      if (next.prospects.length < 14 && rng() < 0.08) {
+        const existingIds = new Set(next.prospects.map((p) => p.id));
+        const fresh = generateRandomProspect(next.activeScoutRegion, existingIds);
+        next.prospects.push(fresh);
+        newInbox.push({
+          id: `msg-new-scout-${next.currentDate}-${fresh.id}`,
+          week: next.week,
+          sender: 'Pemandu Bakat Regional',
+          category: 'Scouting',
+          title: `Bakat Baru Ditemukan di ${next.activeScoutRegion}!`,
+          body: `Kami menemukan pegulat potensial bernama ${fresh.name} (${fresh.style}). Cek daftar Scouting.`,
+          read: false,
+          actionTab: 'scouting',
+        });
+      }
+    }
+
+    // 3. Check 7-day calendar week boundary
+    const prevWeekIdx = Math.floor(Math.max(0, diffDays(baseDate, prevDate)) / 7);
+    const nextWeekIdx = Math.floor(Math.max(0, diffDays(baseDate, nextDate)) / 7);
+    if (nextWeekIdx > prevWeekIdx) {
+      weekCrossed = true;
+      processWeekRollover(next, newInbox, rng);
+    }
+  }
+
+  next.trainingLogToday = summaryLines.slice(0, 8);
+  next.inbox = [...newInbox, ...next.inbox].slice(0, 30);
+  next.dirtsheet = next.dirtsheet.slice(0, 20);
+  next.lastSavedAt = new Date().toISOString();
+
+  return { nextState: next, summaryLines, weekCrossed };
+}
+
 export function runShowAndAdvanceWeek(
   state: GameState,
   rng: () => number = Math.random,
-  overrides?: Record<string, MatchOutcomeOverride>
+  overrides?: Record<string, MatchOutcomeOverride>,
+  targetEventId?: string
 ): { nextState: GameState; report: ShowReport } {
-  const next = structuredClone(state) as GameState;
-  const ppv = isPPVWeek(state.week);
-  const showName = getShowTitle(state.week, state.promotionShort);
+  let working = structuredClone(state) as GameState;
+
+  const upcomingTarget: ScheduledEvent | undefined = targetEventId
+    ? working.schedule.find((e) => e.id === targetEventId && !e.completed)
+    : working.schedule.find((e) => !e.completed && e.date === working.currentDate) ??
+      getNextScheduledEvent(working.schedule, working.currentDate);
+
+  // If the show is on a future date, simulate preparation days up to the scheduled event date!
+  if (upcomingTarget) {
+    const gap = diffDays(working.currentDate, upcomingTarget.date);
+    if (gap > 0) {
+      working = advancePreparationDays(working, gap, rng).nextState;
+    }
+  }
+
+  const next = working;
+  const eventType: ScheduledEventType =
+    upcomingTarget?.type ?? (isPPVWeek(next.week) ? 'PPV' : 'Weekly Show');
+  const ppv = eventType === 'PPV';
+  const isHouseShow = eventType === 'House Show';
+  const showName = upcomingTarget?.name ?? getShowTitle(next.week, next.promotionShort);
   const newInbox: InboxMessage[] = [];
 
   const results: SimulatedSlotResult[] = [];
@@ -664,57 +930,76 @@ export function runShowAndAdvanceWeek(
         )
       : 1.5;
 
-  // Economics calculation scaled fairly from Backyard Zero -> TV Network + Ticket Mode + Sponsor
+  // Economics calculation scaled fairly from Backyard Zero -> TV Network + House Show / Weekly / PPV
   const isBackyard = next.venueTier === 'backyard';
   const ticketModeAttMult = next.ticketPriceMode === 'Murah' ? 1.22 : next.ticketPriceMode === 'Premium' ? 0.84 : 1.0;
   const ticketModePriceMult = next.ticketPriceMode === 'Murah' ? 0.75 : next.ticketPriceMode === 'Premium' ? 1.35 : 1.0;
 
   const attendance = Math.round(
-    Math.max(40, next.fans * (ppv ? 0.42 : isBackyard ? 0.35 : 0.16) * (0.75 + overallRating / 8) * ticketModeAttMult)
+    Math.max(
+      40,
+      next.fans *
+        (ppv ? 0.44 : isHouseShow ? 0.24 : isBackyard ? 0.35 : 0.16) *
+        (0.75 + overallRating / 8) *
+        ticketModeAttMult
+    )
   );
-  const ticketPrice = Math.round((isBackyard ? (ppv ? 18 : 12) : ppv ? 38 : 20) * ticketModePriceMult);
+  const ticketPrice = Math.round((isBackyard ? (ppv ? 18 : 12) : ppv ? 38 : isHouseShow ? 16 : 20) * ticketModePriceMult);
   const ticketRevenue = attendance * ticketPrice;
   const tvViewers =
-    next.tvDealPerWeek > 0
+    !isHouseShow && next.tvDealPerWeek > 0
       ? Math.round(next.fans * (ppv ? 3.5 : 2.1) * (0.8 + overallRating / 6))
       : 0;
   const tvRevenue =
-    next.tvDealPerWeek > 0
+    !isHouseShow && next.tvDealPerWeek > 0
       ? Math.round(next.tvDealPerWeek * (ppv ? 1.8 : 1.0) + (overallRating >= 3.5 ? 2000 : 0))
       : 0;
 
   let merchRevenue = 0;
   for (const w of next.roster) {
     if (usedWrestlerIds.has(w.id)) {
-      const sale = Math.round(w.popularity * (isBackyard ? 12 : 28) * (w.isChampion ? 1.25 : 1));
+      const sale = Math.round(w.popularity * (isBackyard ? 12 : isHouseShow ? 22 : 28) * (w.isChampion ? 1.25 : 1));
       merchRevenue += sale;
       next.merchSalesByWrestler[w.id] = (next.merchSalesByWrestler[w.id] ?? 0) + sale;
     }
   }
 
   const activeSponsor = SPONSOR_CATALOG.find((s) => s.id === next.activeSponsorId);
-  const sponsorRevenue = activeSponsor
-    ? activeSponsor.weeklyPay + (overallRating >= activeSponsor.bonusRatingTarget ? activeSponsor.bonusPay : 0)
-    : 0;
+  const sponsorRevenue =
+    !isHouseShow && activeSponsor
+      ? activeSponsor.weeklyPay + (overallRating >= activeSponsor.bonusRatingTarget ? activeSponsor.bonusPay : 0)
+      : 0;
 
-  const wagesPaid = next.roster.reduce((acc, w) => acc + w.contract.weeklyWage, 0);
+  const fullWages = next.roster.reduce((acc, w) => acc + w.contract.weeklyWage, 0);
+  const wagesPaid = isHouseShow ? Math.round(fullWages * 0.25) : fullWages;
   const upkeepPerLevel = isBackyard ? 180 : 650;
-  const facilityUpkeep =
-    (next.facilities.trainingCenterLevel +
-      next.facilities.medicalBayLevel +
-      next.facilities.productionLevel +
-      next.facilities.scoutingNetworkLevel) *
-    upkeepPerLevel;
+  const facilityUpkeep = isHouseShow
+    ? 0
+    : (next.facilities.trainingCenterLevel +
+        next.facilities.medicalBayLevel +
+        next.facilities.productionLevel +
+        next.facilities.scoutingNetworkLevel) *
+      upkeepPerLevel;
   const netProfit = ticketRevenue + tvRevenue + merchRevenue + sponsorRevenue - wagesPaid - facilityUpkeep;
 
   next.cash += netProfit;
   const cheapTicketFanBonus = next.ticketPriceMode === 'Murah' ? 1.15 : next.ticketPriceMode === 'Premium' ? 0.9 : 1.0;
-  const fanGainMult = isBackyard ? 180 : ppv ? 950 : 420;
-  const fanChange = Math.round((overallRating - 2.1) * fanGainMult * cheapTicketFanBonus);
+  const fanGainMult = isBackyard ? 180 : ppv ? 950 : isHouseShow ? 240 : 420;
+  const fanChange = Math.round((overallRating - (isHouseShow ? 1.8 : 2.1)) * fanGainMult * cheapTicketFanBonus);
   next.fans = Math.max(100, next.fans + fanChange);
 
   const prevPrestige = next.prestige;
-  const prestigeChange = overallRating >= 3.2 ? 3 : overallRating >= 2.5 ? 2 : overallRating < 1.9 ? -1 : 1;
+  const prestigeChange = isHouseShow
+    ? overallRating >= 3.3
+      ? 1
+      : 0
+    : overallRating >= 3.2
+      ? 3
+      : overallRating >= 2.5
+        ? 2
+        : overallRating < 1.9
+          ? -1
+          : 1;
   next.prestige = Math.min(100, Math.max(1, next.prestige + prestigeChange));
 
   // Check if a new TV Deal tier just unlocked
@@ -737,176 +1022,19 @@ export function runShowAndAdvanceWeek(
     }
   }
 
-  // Weekly Training, Recovery, Contracts, Promises
+  // Post-Show recovery & morale adjustment for unused stars (non-house shows)
   for (const w of next.roster) {
-    if (w.injuredWeeks > 0) {
-      w.injuredWeeks = Math.max(0, w.injuredWeeks - 1);
-      w.condition = Math.min(100, w.condition + 12 + next.facilities.medicalBayLevel * 2);
-    } else if (!usedWrestlerIds.has(w.id)) {
-      w.condition = Math.min(100, w.condition + 14 + next.facilities.medicalBayLevel * 2);
-      if (w.contract.role === 'Main Eventer' && !w.contract.clauses.includes('Light Schedule')) {
-        w.morale = Math.max(10, w.morale - 4);
-      }
-    } else {
+    if (!usedWrestlerIds.has(w.id)) {
       w.condition = Math.min(100, w.condition + 6 + next.facilities.medicalBayLevel);
-    }
-
-    // Apply Training
-    if (w.injuredWeeks === 0) {
-      const ovr = calculateOverall(w.attributes);
-      const roomToGrow = Math.max(0, w.potential - ovr);
-      const intensityMult = w.trainingIntensity === 'intense' ? 1.6 : w.trainingIntensity === 'normal' ? 1.0 : 0.6;
-      const facilityMult = 1 + (next.facilities.trainingCenterLevel - 1) * 0.25;
-      const condImpact = w.trainingFocus === 'rest' ? 14 : w.trainingIntensity === 'intense' ? -6 : -2;
-      w.condition = Math.min(100, Math.max(20, w.condition + condImpact));
-
-      if (w.trainingFocus !== 'rest' && roomToGrow > 0) {
-        const gainRoll = rng();
-        const threshold = Math.min(0.85, 0.32 * intensityMult * facilityMult);
-        if (gainRoll < threshold) {
-          const statMap: Record<string, (keyof WrestlerAttributes)[]> = {
-            balanced: ['brawl', 'technical', 'aerial', 'psychology'],
-            brawl: ['brawl', 'stamina'],
-            technical: ['technical', 'psychology'],
-            aerial: ['aerial', 'stamina'],
-            mic: ['mic', 'starPower'],
-            conditioning: ['stamina'],
-          };
-          const keys = statMap[w.trainingFocus] || ['brawl'];
-          const chosenKey = keys[Math.floor(rng() * keys.length)];
-          w.attributes[chosenKey] = Math.min(99, w.attributes[chosenKey] + 1);
-        }
+      if (!isHouseShow && w.contract.role === 'Main Eventer' && !w.contract.clauses.includes('Light Schedule')) {
+        w.morale = Math.max(10, w.morale - 3);
       }
-    }
-
-    // Contract tick
-    w.contract.weeksRemaining = Math.max(0, w.contract.weeksRemaining - 1);
-    if (w.contract.weeksRemaining === 4) {
-      newInbox.push({
-        id: `msg-exp-${state.week}-${w.id}`,
-        week: state.week,
-        sender: 'Departemen Kontrak',
-        senderWrestlerId: w.id,
-        category: 'Kontrak',
-        title: `Kontrak ${w.name} Segera Habis!`,
-        body: `Kontrak ${w.name} tinggal 4 minggu lagi. Segera negosiasi perpanjangan sebelum promotor saingan membajaknya.`,
-        read: false,
-        actionTab: 'roster',
-        actionWrestlerId: w.id,
-      });
-    } else if (w.contract.weeksRemaining === 0) {
-      // Auto-extend emergency 2-week rolling with morale hit so player isn't soft-locked, plus urgent notice
-      w.contract.weeksRemaining = 2;
-      w.morale = Math.max(10, w.morale - 12);
-      newInbox.push({
-        id: `msg-exp0-${state.week}-${w.id}`,
-        week: state.week,
-        sender: w.name,
-        senderWrestlerId: w.id,
-        category: 'Kontrak',
-        title: `URGENT: Kontrak ${w.name} Jatuh Tempo`,
-        body: `Saya tampil dengan perpanjangan darurat 2 minggu, tapi moral saya turun. Saya butuh kontrak baru sekarang juga!`,
-        read: false,
-        actionTab: 'roster',
-        actionWrestlerId: w.id,
-      });
-    }
-
-    // Promise deadline check
-    for (const p of w.promises) {
-      if (!p.fulfilled && state.week >= p.deadlineWeek) {
-        p.fulfilled = true; // expired
-        w.morale = Math.max(10, w.morale - 16);
-        newInbox.push({
-          id: `msg-prom-${state.week}-${w.id}-${p.id}`,
-          week: state.week,
-          sender: w.name,
-          senderWrestlerId: w.id,
-          category: 'Backstage',
-          title: `Janji Dilanggar: ${w.name} Kecewa`,
-          body: `Bos, batas waktu janji "${p.description}" sudah lewat dan tidak terealisasi. Kepercayaan saya menurun.`,
-          read: false,
-          actionTab: 'roster',
-          actionWrestlerId: w.id,
-        });
-      }
+    } else if (isHouseShow) {
+      w.momentum = Math.min(99, w.momentum + 2);
     }
   }
 
-  // Advance Storylines
-  for (const s of next.storylines) {
-    if (!s.active) continue;
-    s.weeksActive += 1;
-    if (s.weeksActive >= 3 && s.phase === 'Setup') s.phase = 'Eskalasi';
-    if (s.weeksActive >= 5 && s.phase === 'Eskalasi') s.phase = 'Klimaks';
-  }
-
-  // Advance Scouting Progress
-  if (next.activeScoutRegion) {
-    const scoutBoost = 22 + (next.facilities.scoutingNetworkLevel - 1) * 10;
-    for (const p of next.prospects) {
-      if (p.region === next.activeScoutRegion && p.scoutProgress < 100) {
-        p.scoutProgress = Math.min(100, p.scoutProgress + scoutBoost);
-        if (p.scoutProgress >= 100) {
-          newInbox.push({
-            id: `msg-scout-${state.week}-${p.id}`,
-            week: state.week,
-            sender: 'Kepala Pemandu Bakat',
-            category: 'Scouting',
-            title: `Laporan Lengkap: ${p.name}`,
-            body: `Riset ${p.name} (${p.region}) mencapai 100%! Semua atribut dan tuntutan kontraknya kini terlihat jelas.`,
-            read: false,
-            actionTab: 'scouting',
-          });
-        }
-      }
-    }
-
-    // Chance to discover a brand new prospect in active region
-    if (next.prospects.length < 14 && rng() < 0.45) {
-      const existingIds = new Set(next.prospects.map((p) => p.id));
-      const fresh = generateRandomProspect(next.activeScoutRegion, existingIds);
-      next.prospects.push(fresh);
-      newInbox.push({
-        id: `msg-new-scout-${state.week}-${fresh.id}`,
-        week: state.week,
-        sender: 'Pemandu Bakat Regional',
-        category: 'Scouting',
-        title: `Bakat Baru Ditemukan di ${next.activeScoutRegion}!`,
-        body: `Kami menemukan pegulat potensial bernama ${fresh.name} (${fresh.style}). Cek daftar Scouting untuk meninjau profilnya.`,
-        read: false,
-        actionTab: 'scouting',
-      });
-    }
-  }
-
-  // Simulate Rival Promotions & Poaching
   const newDirtsheet: DirtsheetItem[] = [];
-  for (const rival of next.rivalPromotions) {
-    const rRating = Number((2.6 + (rival.prestige / 100) * 1.4 + (rng() - 0.5) * 0.6).toFixed(2));
-    rival.lastShowRating = Math.min(5.0, Math.max(1.8, rRating));
-    rival.fans = Math.max(1000, rival.fans + Math.round((rival.lastShowRating - 2.6) * 450));
-    if (rival.lastShowRating >= 3.8 && rng() < 0.35) {
-      rival.prestige = Math.min(99, rival.prestige + 1);
-    }
-  }
-
-  for (const w of next.roster) {
-    if (w.contract.weeksRemaining <= 4 && w.popularity >= 65 && !next.poachedAlerts[w.id] && rng() < 0.4) {
-      const rival = next.rivalPromotions[Math.floor(rng() * next.rivalPromotions.length)];
-      if (rival) {
-        const rivalBid = Math.round(w.contract.weeklyWage * 1.22);
-        next.poachedAlerts[w.id] = rivalBid;
-        newDirtsheet.push({
-          id: `ds-poach-${state.week}-${w.id}`,
-          week: state.week,
-          tag: 'Bursa',
-          headline: `Rumor Bursa: ${rival.short} Incar ${w.name}!`,
-          summary: `${rival.name} dilaporkan siap menawar $${rivalBid}/minggu untuk membajak ${w.name} saat kontraknya habis.`,
-        });
-      }
-    }
-  }
 
   // Track Best Match of Season & Dirtsheet Highlights
   const topMatch = [...results].sort((a, b) => b.rating - a.rating)[0];
@@ -915,20 +1043,20 @@ export function runShowAndAdvanceWeek(
       next.bestMatchThisSeason = {
         summary: topMatch.summary,
         rating: topMatch.rating,
-        week: state.week,
+        week: next.week,
       };
     }
     newDirtsheet.unshift({
-      id: `ds-show-${state.week}`,
-      week: state.week,
+      id: `ds-show-${next.week}-${Date.now()}`,
+      week: next.week,
       tag: 'Rating',
       headline: `${showName} Cetak ${overallRating.toFixed(2)}★ (Laga Terbaik ${topMatch.rating.toFixed(1)}★)`,
-      summary: `Laga ${topMatch.sideANames.join(' & ')} vs ${topMatch.sideBNames.join(' & ')} jadi sorotan utama minggu ini.`,
+      summary: `Laga ${topMatch.sideANames.join(' & ')} vs ${topMatch.sideBNames.join(' & ')} jadi sorotan utama.`,
     });
   }
 
-  // Post-Match / Post-Show Press Conference trigger (every show!)
-  if (results.length > 0) {
+  // Post-Match / Post-Show Press Conference trigger (Weekly Shows & PPVs)
+  if (results.length > 0 && !isHouseShow) {
     const mainOrTop = results.find((r) => r.isMainEvent) ?? results[results.length - 1];
     const leadStory = next.storylines.find((s) => s.active);
     const winnerLabel =
@@ -1007,8 +1135,10 @@ export function runShowAndAdvanceWeek(
   next.dirtsheet = [...newDirtsheet, ...next.dirtsheet].slice(0, 20);
 
   const report: ShowReport = {
-    id: `show-${state.week}`,
-    week: state.week,
+    id: `show-${next.week}-${next.currentDate}`,
+    week: next.week,
+    date: next.currentDate,
+    eventType,
     showName,
     isPPV: ppv,
     overallRating,
@@ -1024,45 +1154,50 @@ export function runShowAndAdvanceWeek(
     results,
   };
 
+  if (upcomingTarget) {
+    upcomingTarget.completed = true;
+    upcomingTarget.reportId = report.id;
+  }
+
+  // Auto-keep at least 1 future Weekly Show on calendar if schedule runs dry
+  const remainingFuture = next.schedule.filter((e) => !e.completed && diffDays(next.currentDate, e.date) > 0);
+  if (remainingFuture.length === 0) {
+    const nextWeekDate = addDays(next.currentDate, 7);
+    const nextShowNum = next.schedule.filter((e) => e.type === 'Weekly Show').length + 1;
+    next.schedule.push({
+      id: `ev-auto-${Date.now()}`,
+      date: nextWeekDate,
+      type: 'Weekly Show',
+      name: getDefaultEventName('Weekly Show', next.promotionShort, nextShowNum),
+      completed: false,
+    });
+  }
+
   newInbox.unshift({
-    id: `msg-show-${state.week}`,
-    week: state.week,
+    id: `msg-show-${next.week}-${Date.now()}`,
+    week: next.week,
     sender: 'Laporan Acara',
     category: 'Show',
-    title: `${showName} Selesai — ${overallRating.toFixed(1)}★`,
+    title: `${showName} (${eventType}) Selesai — ${overallRating.toFixed(1)}★`,
     body: `Penonton: ${attendance.toLocaleString('id-ID')} | Laba Bersih: ${netProfit >= 0 ? '+' : '-'}$${Math.abs(netProfit).toLocaleString('en-US')} | Fans: ${fanChange >= 0 ? '+' : ''}${fanChange}.`,
     read: false,
     actionTab: 'finances',
   });
 
-  next.week += 1;
-  if (next.week > 48) {
-    // Season End Awards!
-    const woty = [...next.roster].sort((a, b) => b.wins * 3 + b.popularity - (a.wins * 3 + a.popularity))[0];
-    const foty = [...next.storylines].sort((a, b) => b.heat - a.heat)[0];
-    next.seasonAwards.unshift({
-      season: next.season,
-      wrestlerOfYearName: woty?.name ?? 'Belum Ada',
-      matchOfYearSummary: next.bestMatchThisSeason?.summary ?? showName,
-      matchOfYearRating: next.bestMatchThisSeason?.rating ?? overallRating,
-      feudOfYearTitle: foty?.title ?? 'Rivalitas Pembuka',
-    });
-    next.bestMatchThisSeason = null;
-    next.week = 1;
-    next.season += 1;
-  }
-
   next.showHistory = [report, ...next.showHistory].slice(0, 20);
   next.inbox = [...newInbox, ...next.inbox].slice(0, 30);
 
-  // Clean injured wrestlers from default booking card next week
-  const injuredSet = new Set(next.roster.filter((w) => w.injuredWeeks > 0).map((w) => w.id));
-  next.bookingCard = next.bookingCard.map((slot) => ({
+  // Advance by 1 day (morning after the show), preserving remaining prep days in the week!
+  const afterShow = advancePreparationDays(next, 1, rng).nextState;
+
+  // Clean injured wrestlers from default booking card next show
+  const injuredSet = new Set(afterShow.roster.filter((w) => w.injuredWeeks > 0).map((w) => w.id));
+  afterShow.bookingCard = afterShow.bookingCard.map((slot) => ({
     ...slot,
     participantIds: slot.participantIds.filter((id) => !injuredSet.has(id)),
     titleOnTheLine: false,
   }));
 
-  next.lastSavedAt = new Date().toISOString();
-  return { nextState: next, report };
+  afterShow.lastSavedAt = new Date().toISOString();
+  return { nextState: afterShow, report };
 }

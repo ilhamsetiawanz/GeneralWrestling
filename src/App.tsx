@@ -25,6 +25,8 @@ import {
   NegotiationSession,
   PromoterProfile,
   PromotionLogo,
+  ScheduledEvent,
+  ScheduledEventType,
   ScoutProspect,
   ScoutingRegion,
   ShowReport,
@@ -41,11 +43,13 @@ import {
 import { createInitialGameState, SPONSOR_CATALOG } from './data/initialData';
 import { loadGameState, saveGameState, clearSavedGame } from './engine/saveSystem';
 import {
+  advancePreparationDays,
   advanceTournamentMatch,
   createTournament,
   MatchOutcomeOverride,
   runShowAndAdvanceWeek,
 } from './engine/simulationEngine';
+import { formatIndoDate, formatShortDate, getNextScheduledEvent, diffDays } from './engine/calendarUtils';
 import { soundEngine } from './engine/soundEngine';
 import {
   startNegotiationForProspect,
@@ -116,7 +120,10 @@ export function App() {
     isChampion?: boolean;
   } | null>(null);
 
-  const [activeShowPreState, setActiveShowPreState] = useState<GameState | null>(null);
+  const [activeShowSession, setActiveShowSession] = useState<{
+    preShowState: GameState;
+    eventId?: string;
+  } | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -432,15 +439,68 @@ export function App() {
     setState((prev) => ({ ...prev, bookingCard: card }));
   };
 
-  const handleRunShow = () => {
-    setActiveShowPreState(structuredClone(state));
+  const handleRunShow = (eventId?: string) => {
+    setActiveShowSession({ preShowState: structuredClone(state), eventId });
   };
 
   const handleFinalizeShow = (overrides: Record<string, MatchOutcomeOverride>): ShowReport => {
-    const baseState = activeShowPreState ?? state;
-    const { nextState, report } = runShowAndAdvanceWeek(baseState, Math.random, overrides);
+    const baseState = activeShowSession?.preShowState ?? state;
+    const { nextState, report } = runShowAndAdvanceWeek(
+      baseState,
+      Math.random,
+      overrides,
+      activeShowSession?.eventId
+    );
     setState(nextState);
     return report;
+  };
+
+  const handleAdvancePrepDay = () => {
+    const { nextState, summaryLines, weekCrossed } = advancePreparationDays(state, 1);
+    setState(nextState);
+    const dateLabel = formatIndoDate(nextState.currentDate);
+    if (summaryLines.length > 0) {
+      showToast(`${dateLabel} · Latihan: ${summaryLines.slice(0, 2).join(', ')}`);
+    } else if (weekCrossed) {
+      showToast(`${dateLabel} · Memasuki Minggu ${nextState.week}!`);
+    } else {
+      showToast(`${dateLabel} · Sesi latihan & pemulihan harian selesai.`);
+    }
+  };
+
+  const handleAddEvent = (ev: ScheduledEvent) => {
+    setState((prev) => ({
+      ...prev,
+      schedule: [...prev.schedule, ev].sort((a, b) => a.date.localeCompare(b.date)),
+    }));
+    showToast(`Jadwal ${ev.type} "${ev.name}" ditambahkan (${formatShortDate(ev.date)})!`);
+  };
+
+  const handleUpdateEventDate = (
+    eventId: string,
+    newDate: string,
+    newType?: ScheduledEventType,
+    newName?: string
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      schedule: prev.schedule
+        .map((e) =>
+          e.id === eventId
+            ? { ...e, date: newDate, type: newType ?? e.type, name: newName ?? e.name }
+            : e
+        )
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    }));
+    showToast(`Tanggal acara diubah ke ${formatShortDate(newDate)}.`);
+  };
+
+  const handleDeleteEvent = (eventId: string) => {
+    setState((prev) => ({
+      ...prev,
+      schedule: prev.schedule.filter((e) => e.id !== eventId),
+    }));
+    showToast('Jadwal acara dihapus.');
   };
 
   const handleRenameChampionship = (titleId: string, newName: string) => {
@@ -681,6 +741,10 @@ export function App() {
   };
 
   const unreadInbox = state.inbox.filter((m) => !m.read).length;
+  const nextScheduledEvent = getNextScheduledEvent(state.schedule, state.currentDate);
+  const daysUntilNextShow = nextScheduledEvent
+    ? diffDays(state.currentDate, nextScheduledEvent.date)
+    : null;
 
   if (!hasStarted) {
     return (
@@ -751,13 +815,33 @@ export function App() {
           </nav>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRunShow}
-          className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-emerald-950/50"
-        >
-          <Play className="w-4 h-4 fill-slate-950" /> Jalankan Show Mg {state.week}
-        </button>
+        <div className="space-y-2">
+          <div className="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-[11px]">
+            <div className="text-slate-400 font-semibold">{formatIndoDate(state.currentDate)}</div>
+            <div className="text-amber-300 font-bold truncate mt-0.5">
+              {nextScheduledEvent
+                ? daysUntilNextShow === 0
+                  ? `HARI INI: ${nextScheduledEvent.type}`
+                  : `${daysUntilNextShow}h → ${nextScheduledEvent.type}`
+                : 'Belum ada jadwal'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdvancePrepDay}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/40 font-bold text-xs"
+          >
+            +1 Hari Persiapan & Latihan
+          </button>
+          <button
+            type="button"
+            onClick={() => handleRunShow(nextScheduledEvent?.id)}
+            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-emerald-950/50"
+          >
+            <Play className="w-4 h-4 fill-slate-950" />{' '}
+            {daysUntilNextShow === 0 ? 'Mulai Show Hari Ini' : `Show (${nextScheduledEvent?.type ?? 'Mingguan'})`}
+          </button>
+        </div>
       </aside>
 
       {/* Main Column */}
@@ -773,7 +857,7 @@ export function App() {
                 {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
               </div>
               <div className="text-[10px] sm:text-xs text-slate-400 font-mono-num">
-                M{state.season}·Mg{state.week} ·{' '}
+                {formatShortDate(state.currentDate)} · Mg{state.week} ·{' '}
                 <span className="text-emerald-400 font-bold">{formatCurrency(state.cash)}</span> ·{' '}
                 <span className="text-sky-300">{state.fans.toLocaleString('id-ID')} Fans</span>
               </div>
@@ -791,7 +875,14 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={handleRunShow}
+              onClick={handleAdvancePrepDay}
+              className="md:hidden inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/40 font-bold text-xs min-h-[38px] shrink-0"
+            >
+              +1 Hari
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunShow(nextScheduledEvent?.id)}
               className="md:hidden inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs min-h-[38px] shrink-0"
             >
               <Play className="w-3.5 h-3.5 fill-slate-950" /> Show
@@ -808,6 +899,7 @@ export function App() {
               onMarkRead={handleMarkRead}
               onOpenWrestler={(w, mode = 'profile') => setSelectedWrestler({ wrestler: w, mode })}
               onRunShow={handleRunShow}
+              onAdvancePrepDay={handleAdvancePrepDay}
             />
           )}
           {activeTab === 'roster' && (
@@ -830,6 +922,10 @@ export function App() {
               state={state}
               onUpdateCard={handleUpdateBookingCard}
               onRunShow={handleRunShow}
+              onAddEvent={handleAddEvent}
+              onUpdateEventDate={handleUpdateEventDate}
+              onDeleteEvent={handleDeleteEvent}
+              onAdvancePrepDay={handleAdvancePrepDay}
             />
           )}
           {activeTab === 'storylines' && (
@@ -868,6 +964,7 @@ export function App() {
               onUpdateTraining={handleUpdateTraining}
               onRestTired={handleRestTired}
               onUpgradeFacility={handleUpgradeFacility}
+              onAdvancePrepDay={handleAdvancePrepDay}
             />
           )}
           {activeTab === 'scouting' && (
@@ -1008,16 +1105,17 @@ export function App() {
         />
       )}
 
-      {activeShowPreState && (
+      {activeShowSession && (
         <MatchArenaModal
-          preShowState={activeShowPreState}
-          sponsorColor={SPONSOR_CATALOG.find((s) => s.id === activeShowPreState.activeSponsorId)?.color}
+          preShowState={activeShowSession.preShowState}
+          targetEventId={activeShowSession.eventId}
+          sponsorColor={SPONSOR_CATALOG.find((s) => s.id === activeShowSession.preShowState.activeSponsorId)?.color}
           onFinalizeShow={handleFinalizeShow}
-          onClose={() => setActiveShowPreState(null)}
+          onClose={() => setActiveShowSession(null)}
         />
       )}
 
-      {!activeShowPreState && state.pendingPress && state.pendingPress.length > 0 && (
+      {!activeShowSession && state.pendingPress && state.pendingPress.length > 0 && (
         <PressConferenceModal
           questions={state.pendingPress}
           showName={state.showHistory[0]?.showName}

@@ -30,6 +30,7 @@ import { formatCurrency } from '../engine/wrestlerUtils';
 
 interface MatchArenaModalProps {
   preShowState: GameState;
+  targetEventId?: string;
   sponsorColor?: string;
   onFinalizeShow: (overrides: Record<string, MatchOutcomeOverride>) => ShowReport;
   onClose: () => void;
@@ -97,10 +98,14 @@ function buildSimPreview(slot: BookedSlot, state: GameState): {
 
 export const MatchArenaModal: React.FC<MatchArenaModalProps> = ({
   preShowState,
+  targetEventId,
   sponsorColor,
   onFinalizeShow,
   onClose,
 }) => {
+  const targetEvent = targetEventId
+    ? preShowState.schedule.find((e) => e.id === targetEventId)
+    : preShowState.schedule.find((e) => !e.completed);
   const validSlots = useMemo(
     () =>
       preShowState.bookingCard.filter((slot) => {
@@ -703,12 +708,14 @@ export const MatchArenaModal: React.FC<MatchArenaModalProps> = ({
             <span className="text-[10px] uppercase tracking-wider font-bold text-amber-400 block truncate">
               {preShowState.venueTier === 'backyard'
                 ? 'BELAKANG RING · TANPA KAMERA TV'
-                : preShowState.week % 4 === 0
+                : targetEvent?.type === 'PPV'
                   ? 'PREMIUM LIVE EVENT'
-                  : `WEEKLY SHOW · MINGGU ${preShowState.week}`}
+                  : targetEvent?.type === 'House Show'
+                    ? 'HOUSE SHOW TUR LOKAL'
+                    : `WEEKLY SHOW · MINGGU ${preShowState.week}`}
             </span>
             <h2 className="font-pixel text-xs sm:text-sm text-white mt-0.5 truncate">
-              {finalReport ? finalReport.showName : `${preShowState.promotionShort} Show #${preShowState.week}`}
+              {finalReport ? finalReport.showName : targetEvent?.name ?? `${preShowState.promotionShort} Show #${preShowState.week}`}
             </h2>
           </div>
 

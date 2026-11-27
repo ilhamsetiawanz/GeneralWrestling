@@ -89,6 +89,17 @@ export type StartingTier = 'backyard' | 'indie' | 'established';
 
 export type VenueTier = 'backyard' | 'indie_hall' | 'tv_studio' | 'arena_ppv';
 
+export type ScheduledEventType = 'Weekly Show' | 'House Show' | 'PPV';
+
+export interface ScheduledEvent {
+  id: string;
+  date: string; // ISO YYYY-MM-DD
+  type: ScheduledEventType;
+  name: string;
+  completed: boolean;
+  reportId?: string;
+}
+
 export interface TVDealOption {
   id: string;
   name: string;
@@ -304,6 +315,8 @@ export interface SimulatedSlotResult {
 export interface ShowReport {
   id: string;
   week: number;
+  date?: string;
+  eventType?: ScheduledEventType;
   showName: string;
   isPPV: boolean;
   overallRating: number;
@@ -570,6 +583,9 @@ export interface GameState {
   promoterProfile: PromoterProfile;
   week: number;
   season: number;
+  currentDate: string; // YYYY-MM-DD
+  schedule: ScheduledEvent[];
+  trainingLogToday?: string[];
   cash: number;
   fans: number;
   prestige: number; // 1-100

@@ -17,8 +17,9 @@ import {
   WrestlerAttributes,
   WrestlingStyle,
 } from '../types/game';
+import { createDefaultSchedule, INITIAL_GAME_DATE } from '../engine/calendarUtils';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export const SPONSOR_CATALOG: SponsorDeal[] = [
   {
@@ -1749,6 +1750,9 @@ export function createInitialGameState(
     promoterProfile,
     week: 1,
     season: 1,
+    currentDate: INITIAL_GAME_DATE,
+    schedule: createDefaultSchedule(INITIAL_GAME_DATE, short),
+    trainingLogToday: [],
     cash: tierCfg.cash,
     fans: tierCfg.fans,
     prestige: tierCfg.prestige,

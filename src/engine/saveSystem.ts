@@ -1,5 +1,6 @@
 import { GameState } from '../types/game';
 import { createInitialGameState, SAVE_VERSION } from '../data/initialData';
+import { createDefaultSchedule, INITIAL_GAME_DATE } from './calendarUtils';
 
 const SAVE_KEY = 'gulat_manager_26_save_v1';
 const BACKUP_KEY = 'gulat_manager_26_save_v1_bak';
@@ -53,6 +54,12 @@ export function migrateGameState(raw: unknown): GameState | null {
     ...data,
     version: SAVE_VERSION,
     startingTier: data.startingTier ?? 'established',
+    currentDate: data.currentDate ?? INITIAL_GAME_DATE,
+    schedule:
+      Array.isArray(data.schedule) && data.schedule.length > 0
+        ? data.schedule
+        : createDefaultSchedule(data.currentDate ?? INITIAL_GAME_DATE, base.promotionShort),
+    trainingLogToday: data.trainingLogToday ?? [],
     logo: data.logo ?? base.logo,
     tvDealId: data.tvDealId ?? (data.tvDealPerWeek === 0 ? 'tv-none' : 'tv-cable'),
     tvDealName: data.tvDealName ?? (data.tvDealPerWeek === 0 ? 'Belakang Ring (Tanpa TV Deal)' : 'Jaringan TV Kabel Nasional'),

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialGameState, SAVE_VERSION } from '../../data/initialData';
 import { buildPromotionLogoGrid, buildWrestlerPixelGrid } from '../pixelRenderer';
 import {
+  advancePreparationDays,
   advanceTournamentMatch,
   createTournament,
   getPairKey,
@@ -153,7 +154,8 @@ describe('Zero-to-Hero & Promoter Simulation Engine', () => {
     expect(predicted).toBeLessThanOrEqual(5.0);
 
     const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.5);
-    expect(nextState.week).toBe(2);
+    expect(nextState.currentDate).toBe('2026-01-10');
+    expect(nextState.week).toBe(1);
     expect(report.results.length).toBe(3);
     expect(report.overallRating).toBeGreaterThan(1.5);
     expect(nextState.showHistory.length).toBe(1);
@@ -251,9 +253,43 @@ describe('Dialogue & Save Migration', () => {
     expect(migrated?.logo.shape).toBeDefined();
     expect(migrated?.championships.length).toBe(3);
     expect(migrated?.rivalPromotions.length).toBe(8);
+    expect(migrated?.currentDate).toBe('2026-01-05');
+    expect(migrated?.schedule.length).toBeGreaterThan(0);
 
     const future = { ...state, version: SAVE_VERSION + 5 };
     expect(migrateGameState(future)).toBeNull();
+  });
+
+  it('supports daily preparation without jumping weeks and custom House Show / PPV scheduling', () => {
+    const state = createInitialGameState('NPW', 'Coach Arya', undefined, {
+      startingTier: 'established',
+    });
+    state.roster[0].condition = 75;
+    state.roster[0].trainingFocus = 'rest';
+    state.roster[1].trainingFocus = 'brawl';
+    const brawlBefore = state.roster[1].attributes.brawl;
+
+    // 1 prep day: stays in Week 1, advances date by 1 day, recovers rest & trains!
+    const day1 = advancePreparationDays(state, 1, () => 0.01);
+    expect(day1.nextState.currentDate).toBe('2026-01-06');
+    expect(day1.nextState.week).toBe(1);
+    expect(day1.weekCrossed).toBe(false);
+    expect(day1.nextState.roster[0].condition).toBeGreaterThan(75);
+    expect(day1.nextState.roster[1].attributes.brawl).toBe(brawlBefore + 1);
+
+    // 6 more prep days crosses Monday 2026-01-12 -> enters Week 2!
+    const week2 = advancePreparationDays(day1.nextState, 6, () => 0.5);
+    expect(week2.nextState.currentDate).toBe('2026-01-12');
+    expect(week2.nextState.week).toBe(2);
+    expect(week2.weekCrossed).toBe(true);
+
+    // Run scheduled House Show on 2026-01-13 -> no TV revenue, House Show eventType!
+    const houseEvent = week2.nextState.schedule.find((e) => e.type === 'House Show' && !e.completed)!;
+    expect(houseEvent).toBeDefined();
+    const { report } = runShowAndAdvanceWeek(week2.nextState, () => 0.5, undefined, houseEvent.id);
+    expect(report.eventType).toBe('House Show');
+    expect(report.tvRevenue).toBe(0);
+    expect(report.isPPV).toBe(false);
   });
 
   it('runs 4-wrestler knockout tournament, tag chemistry, PPV press conference, and sponsors', () => {

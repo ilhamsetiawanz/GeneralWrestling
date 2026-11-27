@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -10,6 +10,9 @@ import {
   ArrowDown,
   Gamepad2,
   Zap,
+  CalendarDays,
+  CalendarPlus,
+  FastForward,
 } from 'lucide-react';
 import {
   BookedSlot,
@@ -17,14 +20,28 @@ import {
   MatchFinish,
   MatchIntensity,
   MatchType,
+  ScheduledEvent,
+  ScheduledEventType,
 } from '../types/game';
-import { getShowTitle, isPPVWeek, predictSlotRating } from '../engine/simulationEngine';
+import { predictSlotRating } from '../engine/simulationEngine';
+import {
+  addDays,
+  diffDays,
+  formatIndoDate,
+  getDefaultEventName,
+  getNextScheduledEvent,
+  getUpcomingEvents,
+} from '../engine/calendarUtils';
 import { PixelSpriteCanvas } from '../components/PixelSpriteCanvas';
 
 interface BookingViewProps {
   state: GameState;
   onUpdateCard: (card: BookedSlot[]) => void;
-  onRunShow: () => void;
+  onRunShow: (eventId?: string) => void;
+  onAddEvent: (ev: ScheduledEvent) => void;
+  onUpdateEventDate: (eventId: string, newDate: string, newType?: ScheduledEventType, newName?: string) => void;
+  onDeleteEvent: (eventId: string) => void;
+  onAdvancePrepDay: () => void;
 }
 
 const MATCH_TYPES: MatchType[] = [
@@ -48,6 +65,12 @@ const FINISHES: MatchFinish[] = [
 
 const INTENSITIES: MatchIntensity[] = ['Safe', 'Normal', 'All-Out'];
 
+const EVENT_TYPES: { id: ScheduledEventType; label: string; desc: string }[] = [
+  { id: 'Weekly Show', label: 'Weekly Show (TV/Utama)', desc: 'Acara rutin mingguan, pemasukan TV & penentu rating promosi.' },
+  { id: 'House Show', label: 'House Show (Tur Lokal)', desc: 'Tanpa TV, biaya ringan, bagus untuk chemistry, momentum & kas tiket.' },
+  { id: 'PPV', label: 'PPV (Premium Event)', desc: 'Acara puncak berbayar: penonton membludak & lonjakan fans besar!' },
+];
+
 function getPositionBadge(idx: number, total: number, isMainEvent: boolean): string {
   if (isMainEvent) return '★ MAIN EVENT';
   if (idx === 0) return 'Pembuka (Opener)';
@@ -60,9 +83,43 @@ export const BookingView: React.FC<BookingViewProps> = ({
   state,
   onUpdateCard,
   onRunShow,
+  onAddEvent,
+  onUpdateEventDate,
+  onDeleteEvent,
+  onAdvancePrepDay,
 }) => {
   const healthyRoster = state.roster.filter((w) => w.injuredWeeks === 0);
-  const ppv = isPPVWeek(state.week);
+  const upcomingEvents = getUpcomingEvents(state.schedule, state.currentDate);
+  const nextEvent = getNextScheduledEvent(state.schedule, state.currentDate);
+  const daysToNext = nextEvent ? diffDays(state.currentDate, nextEvent.date) : null;
+  const ppv = nextEvent?.type === 'PPV';
+
+  // Schedule Creator State
+  const [showScheduler, setShowScheduler] = useState(false);
+  const [newEvType, setNewEvType] = useState<ScheduledEventType>('House Show');
+  const [newEvDate, setNewEvDate] = useState(addDays(state.currentDate, 2));
+  const [newEvName, setNewEvName] = useState(
+    getDefaultEventName('House Show', state.promotionShort, state.schedule.filter((e) => e.type === 'House Show').length + 1)
+  );
+
+  const handleEvTypeChange = (t: ScheduledEventType) => {
+    setNewEvType(t);
+    const count = state.schedule.filter((e) => e.type === t).length + 1;
+    setNewEvName(getDefaultEventName(t, state.promotionShort, count));
+  };
+
+  const handleCreateEventSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEvDate) return;
+    onAddEvent({
+      id: `ev-${Date.now()}`,
+      date: newEvDate,
+      type: newEvType,
+      name: newEvName.trim() || getDefaultEventName(newEvType, state.promotionShort, 1),
+      completed: false,
+    });
+    setShowScheduler(false);
+  };
 
   const handleAddSlot = () => {
     if (state.bookingCard.length >= 5) return;
@@ -151,17 +208,28 @@ export const BookingView: React.FC<BookingViewProps> = ({
       <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-            {ppv ? 'BOOKING PPV BULANAN' : `BOOKING MINGGU ${state.week}`}
+            {formatIndoDate(state.currentDate)} ·{' '}
+            {nextEvent
+              ? `${nextEvent.type.toUpperCase()} (${daysToNext === 0 ? 'HARI INI' : `${daysToNext} hari lagi`})`
+              : 'TANPA JADWAL'}
           </span>
           <h2 className="font-pixel text-xs sm:text-sm text-white mt-0.5">
-            {getShowTitle(state.week, state.promotionShort)}
+            {nextEvent?.name ?? `${state.promotionShort} Show #${state.week}`}
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Estimasi Kualitas Card: <strong className="text-amber-300 font-mono-num">{overallEst}★</strong> · Atur urutan segmen & pilih Mainkan atau Simulasi.
+            Estimasi Kualitas Card: <strong className="text-amber-300 font-mono-num">{overallEst}★</strong> ·{' '}
+            {ppv ? 'Event Akbar PPV!' : nextEvent?.type === 'House Show' ? 'Tur Lokal House Show' : 'Show Reguler'}
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onAdvancePrepDay}
+            className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-xs font-bold text-sky-200 border border-sky-500/40 min-h-[44px]"
+          >
+            <FastForward className="w-3.5 h-3.5" /> +1 Hari Persiapan
+          </button>
           <button
             type="button"
             disabled={state.bookingCard.length >= 5}
@@ -173,11 +241,154 @@ export const BookingView: React.FC<BookingViewProps> = ({
           <button
             type="button"
             disabled={!canRunShow}
-            onClick={onRunShow}
+            onClick={() => onRunShow(nextEvent?.id)}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-xs font-extrabold text-slate-950 min-h-[44px]"
           >
-            <Play className="w-4 h-4 fill-slate-950" /> Jalankan Show
+            <Play className="w-4 h-4 fill-slate-950" />{' '}
+            {daysToNext && daysToNext > 0 ? 'Lompat & Mulai Show' : 'Jalankan Show'}
           </button>
+        </div>
+      </div>
+
+      {/* Kalender & Penjadwalan Acara (Weekly Show / House Show / PPV) */}
+      <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-sky-400" /> Kalender Jadwal Gulat (Weekly, House Show & PPV)
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Atur tanggal acara gulat Anda sendiri atau tambahkan jadwal House Show & PPV baru.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowScheduler((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs min-h-[38px]"
+          >
+            <CalendarPlus className="w-4 h-4" /> {showScheduler ? 'Tutup Form' : 'Jadwalkan Acara Baru'}
+          </button>
+        </div>
+
+        {showScheduler && (
+          <form
+            onSubmit={handleCreateEventSubmit}
+            className="p-3 rounded-xl bg-slate-950 border border-amber-500/40 space-y-2.5"
+          >
+            <div className="grid sm:grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">Jenis Pertunjukan</label>
+                <select
+                  value={newEvType}
+                  onChange={(e) => handleEvTypeChange(e.target.value as ScheduledEventType)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white min-h-[38px]"
+                >
+                  {EVENT_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>{t.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">Tanggal Acara</label>
+                <input
+                  type="date"
+                  required
+                  min={state.currentDate}
+                  value={newEvDate}
+                  onChange={(e) => setNewEvDate(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white min-h-[38px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">Nama Acara</label>
+                <input
+                  type="text"
+                  value={newEvName}
+                  onChange={(e) => setNewEvName(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white min-h-[38px]"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {EVENT_TYPES.find((t) => t.id === newEvType)?.desc}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs min-h-[38px]"
+              >
+                Simpan ke Kalender
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+          {upcomingEvents.length === 0 ? (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 text-center">
+              Belum ada jadwal acara mendatang. Klik "Jadwalkan Acara Baru" untuk menentukan tanggal show!
+            </div>
+          ) : (
+            upcomingEvents.map((ev) => {
+              const days = diffDays(state.currentDate, ev.date);
+              const badgeColor =
+                ev.type === 'PPV'
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                  : ev.type === 'House Show'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+              return (
+                <div
+                  key={ev.id}
+                  className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold border ${badgeColor}`}>
+                        {ev.type}
+                      </span>
+                      <span className="font-mono-num text-[11px] font-bold text-slate-200">
+                        {formatIndoDate(ev.date)}
+                      </span>
+                      <span className="text-[10px] text-amber-300 font-semibold">
+                        ({days === 0 ? 'HARI INI' : `${days} hari lagi`})
+                      </span>
+                    </div>
+                    <div className="font-bold text-white truncate">{ev.name}</div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <input
+                      type="date"
+                      min={state.currentDate}
+                      value={ev.date}
+                      onChange={(e) => e.target.value && onUpdateEventDate(ev.id, e.target.value)}
+                      className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200 min-h-[34px]"
+                      aria-label={`Ubah tanggal ${ev.name}`}
+                    />
+                    <button
+                      type="button"
+                      disabled={!canRunShow}
+                      onClick={() => onRunShow(ev.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] min-h-[34px]"
+                    >
+                      Mulai
+                    </button>
+                    {upcomingEvents.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteEvent(ev.id)}
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800"
+                        aria-label={`Hapus ${ev.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 

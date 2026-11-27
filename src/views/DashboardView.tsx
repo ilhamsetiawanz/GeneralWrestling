@@ -3,6 +3,7 @@ import {
   Award,
   Calendar,
   ChevronRight,
+  FastForward,
   Inbox,
   Play,
   Sparkles,
@@ -11,7 +12,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { GameState, NavTab, Wrestler } from '../types/game';
-import { getShowTitle, isPPVWeek, predictSlotRating } from '../engine/simulationEngine';
+import { predictSlotRating } from '../engine/simulationEngine';
+import { diffDays, formatIndoDate, formatShortDate, getNextScheduledEvent } from '../engine/calendarUtils';
 import { formatCurrency } from '../engine/wrestlerUtils';
 import { PixelSpriteCanvas } from '../components/PixelSpriteCanvas';
 
@@ -20,7 +22,8 @@ interface DashboardViewProps {
   onNavigate: (tab: NavTab) => void;
   onMarkRead: (msgId: string) => void;
   onOpenWrestler: (w: Wrestler, mode?: 'profile' | 'talk') => void;
-  onRunShow: () => void;
+  onRunShow: (eventId?: string) => void;
+  onAdvancePrepDay: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -29,12 +32,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onMarkRead,
   onOpenWrestler,
   onRunShow,
+  onAdvancePrepDay,
 }) => {
   const champion = state.championId
     ? state.roster.find((w) => w.id === state.championId)
     : undefined;
-  const ppv = isPPVWeek(state.week);
-  const showTitle = getShowTitle(state.week, state.promotionShort);
+  const nextEvent = getNextScheduledEvent(state.schedule, state.currentDate);
+  const daysToShow = nextEvent ? diffDays(state.currentDate, nextEvent.date) : null;
+  const ppv = nextEvent?.type === 'PPV';
+  const showTitle = nextEvent?.name ?? `${state.promotionShort} Show`;
   const unreadCount = state.inbox.filter((m) => !m.read).length;
 
   const avgPredicted =
@@ -95,11 +101,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>Kalender</span>
             <Calendar className="w-3.5 h-3.5 text-rose-400" />
           </div>
-          <div className="mt-1 font-mono-num text-base sm:text-lg font-extrabold text-white">
-            Minggu {state.week}
+          <div className="mt-1 font-mono-num text-sm sm:text-base font-extrabold text-white truncate">
+            {formatShortDate(state.currentDate)} · Mg {state.week}
           </div>
-          <div className="text-[10px] text-amber-300 font-semibold">
-            {ppv ? 'MALAM INI: PPV!' : `${4 - (state.week % 4)} mg menuju PPV`}
+          <div className="text-[10px] text-amber-300 font-semibold truncate">
+            {daysToShow === 0
+              ? `HARI INI: ${nextEvent?.type}!`
+              : daysToShow !== null
+                ? `${daysToShow} hari menuju ${nextEvent?.type}`
+                : 'Belum ada jadwal'}
           </div>
         </div>
       </div>
@@ -117,28 +127,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                <Sparkles className="w-3 h-3" /> {ppv ? 'PREMIUM LIVE EVENT' : 'SHOW MINGGUAN BERIKUTNYA'}
+                <Sparkles className="w-3 h-3" />{' '}
+                {nextEvent
+                  ? `${nextEvent.type.toUpperCase()} · ${formatIndoDate(nextEvent.date)}`
+                  : 'BELUM ADA JADWAL ACARA'}
               </span>
               <h2 className="mt-1.5 font-pixel text-xs sm:text-sm text-white">{showTitle}</h2>
               <p className="text-xs text-slate-400 mt-1">
-                {state.bookingCard.length} Segmen Terjadwal · Estimasi Rating{' '}
+                {state.bookingCard.length} Segmen Terjadwal · Estimasi{' '}
                 <strong className="text-amber-300 font-mono-num">{avgPredicted}★</strong>
+                {daysToShow !== null && daysToShow > 0 && (
+                  <span className="text-sky-300 font-semibold"> · {daysToShow} hari persiapan lagi</span>
+                )}
               </p>
             </div>
-            <div className="flex gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={onAdvancePrepDay}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 font-bold text-xs border border-sky-500/40 min-h-[44px]"
+              >
+                <FastForward className="w-3.5 h-3.5" /> +1 Hari Latihan
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate('booking')}
                 className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 min-h-[44px]"
               >
-                Atur Card
+                Jadwal & Card
               </button>
               <button
                 type="button"
-                onClick={onRunShow}
+                onClick={() => onRunShow(nextEvent?.id)}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs min-h-[44px]"
               >
-                <Play className="w-4 h-4 fill-slate-950" /> Mulai Show
+                <Play className="w-4 h-4 fill-slate-950" />{' '}
+                {daysToShow && daysToShow > 0 ? 'Lompat & Mulai' : 'Mulai Show'}
               </button>
             </div>
           </div>

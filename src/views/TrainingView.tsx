@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dumbbell, HeartPulse, ArrowUpCircle } from 'lucide-react';
+import { Dumbbell, HeartPulse, ArrowUpCircle, CalendarClock, FastForward, CheckCircle2 } from 'lucide-react';
 import {
   FacilitiesState,
   GameState,
@@ -7,6 +7,7 @@ import {
   TrainingIntensity,
 } from '../types/game';
 import { calculateOverall, formatCurrency } from '../engine/wrestlerUtils';
+import { diffDays, formatIndoDate, getNextScheduledEvent } from '../engine/calendarUtils';
 import { PixelSpriteCanvas } from '../components/PixelSpriteCanvas';
 
 interface TrainingViewProps {
@@ -14,6 +15,7 @@ interface TrainingViewProps {
   onUpdateTraining: (wrestlerId: string, focus: TrainingFocus, intensity: TrainingIntensity) => void;
   onRestTired: () => void;
   onUpgradeFacility: (key: keyof FacilitiesState) => void;
+  onAdvancePrepDay: () => void;
 }
 
 const FOCUSES: { value: TrainingFocus; label: string }[] = [
@@ -33,10 +35,10 @@ const INTENSITIES: { value: TrainingIntensity; label: string }[] = [
 ];
 
 const FACILITY_META: { key: keyof FacilitiesState; name: string; desc: string }[] = [
-  { key: 'trainingCenterLevel', name: 'Performance Center', desc: 'Mempercepat pertumbuhan atribut latihan mingguan' },
+  { key: 'trainingCenterLevel', name: 'Performance Center', desc: 'Mempercepat pertumbuhan atribut latihan harian' },
   { key: 'medicalBayLevel', name: 'Klinik Medis', desc: 'Mempercepat pemulihan kondisi & kurangi risiko cedera' },
   { key: 'productionLevel', name: 'Produksi Arena & TV', desc: 'Menaikkan rating show melalui tata cahaya & kamera' },
-  { key: 'scoutingNetworkLevel', name: 'Jaringan Scouting', desc: 'Mempercepat riset bakat di wilayah aktif' },
+  { key: 'scoutingNetworkLevel', name: 'Jaringan Scouting', desc: 'Mempercepat riset bakat harian di wilayah aktif' },
 ];
 
 export const TrainingView: React.FC<TrainingViewProps> = ({
@@ -44,9 +46,54 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
   onUpdateTraining,
   onRestTired,
   onUpgradeFacility,
+  onAdvancePrepDay,
 }) => {
+  const nextEvent = getNextScheduledEvent(state.schedule, state.currentDate);
+  const daysLeft = nextEvent ? diffDays(state.currentDate, nextEvent.date) : null;
+
   return (
     <div className="space-y-4">
+      {/* Preparation Days & Daily Training Session Banner */}
+      <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-950/35 via-slate-900 to-slate-950 border border-sky-500/40 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+              <CalendarClock className="w-3.5 h-3.5" /> WAKTU PERSIAPAN HARIAN · {formatIndoDate(state.currentDate)}
+            </span>
+            <h2 className="text-sm sm:text-base font-bold text-white mt-0.5">
+              {daysLeft === 0 && nextEvent
+                ? `Hari Pertandingan: ${nextEvent.name} (${nextEvent.type})`
+                : nextEvent
+                  ? `${daysLeft} Hari Persiapan Menuju ${nextEvent.name}`
+                  : 'Masa Persiapan Bebas (Belum Ada Jadwal)'}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Latihan & pemulihan berlangsung per hari tanpa langsung memaksa pindah minggu atau menjalankan show.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onAdvancePrepDay}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs min-h-[44px] shrink-0"
+          >
+            <FastForward className="w-4 h-4" /> Jalankan Latihan (+1 Hari)
+          </button>
+        </div>
+
+        {state.trainingLogToday && state.trainingLogToday.length > 0 && (
+          <div className="p-2.5 rounded-xl bg-slate-950/80 border border-emerald-500/30 flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Hasil Sesi Terakhir:
+            </span>
+            {state.trainingLogToday.map((item, idx) => (
+              <span key={idx} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 font-semibold text-[11px]">
+                {item}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Facilities Upgrade Section */}
       <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
