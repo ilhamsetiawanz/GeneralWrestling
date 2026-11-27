@@ -63,78 +63,255 @@ export const SPONSOR_CATALOG: SponsorDeal[] = [
   },
 ];
 
-export const INITIAL_RIVAL_PROMOTIONS: RivalPromotion[] = [
+const RIVAL_POOL_BY_TIER: {
+  tier: 'backyard' | 'indie' | 'national' | 'global';
+  minPrestige: number;
+  maxPrestige: number;
+  minFans: number;
+  maxFans: number;
+  baseOvr: number;
+  templates: {
+    name: string;
+    short: string;
+    region: string;
+    champName: string;
+    style: WrestlingStyle;
+    sprite: PixelSpriteDNA;
+  }[];
+}[] = [
   {
-    id: 'rv-indie',
-    name: 'Jakarta Underground Fighting',
-    short: 'JUF',
-    region: 'Indonesia',
-    prestige: 18,
-    fans: 2400,
-    lastShowRating: 2.9,
-    championName: 'Guntur Malam',
-    championStyle: 'Brawler',
-    championOvr: 74,
-    championSprite: {
-      skin: '#b8764b',
-      hair: '#0f172a',
-      primary: '#7f1d1d',
-      secondary: '#fde047',
-      accent: '#f97316',
-      bootColor: '#09090b',
-      build: 'heavy',
-      headgear: 'bandana_mask',
-      attire: 'street',
-    },
+    tier: 'backyard',
+    minPrestige: 9,
+    maxPrestige: 14,
+    minFans: 320,
+    maxFans: 780,
+    baseOvr: 60,
+    templates: [
+      {
+        name: 'Gudang Besi Wrestling',
+        short: 'GBW',
+        region: 'Indonesia',
+        champName: 'Bagas "Palu" Wicaksono',
+        style: 'Brawler',
+        sprite: {
+          skin: '#c98e63', hair: '#0f172a', primary: '#b91c1c', secondary: '#fde047',
+          accent: '#f97316', bootColor: '#1c1917', build: 'heavy', headgear: 'bandana_mask', attire: 'street', hasGloves: true,
+        },
+      },
+      {
+        name: 'Kampung Kanvas Dojo',
+        short: 'KKD',
+        region: 'Indonesia',
+        champName: 'Rendi "Kijang" Putra',
+        style: 'High-Flyer',
+        sprite: {
+          skin: '#d99b6c', hair: '#0f172a', primary: '#15803d', secondary: '#f8fafc',
+          accent: '#4ade80', bootColor: '#052e16', build: 'cruiser', headgear: 'spiky', attire: 'trunks',
+        },
+      },
+      {
+        name: 'Pasar Baru Fight Club',
+        short: 'PBFC',
+        region: 'Indonesia',
+        champName: 'Tono "Kuli" Perkasa',
+        style: 'Powerhouse',
+        sprite: {
+          skin: '#b8764b', hair: '#1c1917', primary: '#475569', secondary: '#facc15',
+          accent: '#94a3b8', bootColor: '#020617', build: 'giant', headgear: 'bald_beard', attire: 'singlet', hasBeard: true,
+        },
+      },
+    ],
   },
   {
-    id: 'rv-asia',
-    name: 'Rising Sun Pro Dojo',
-    short: 'RSPD',
-    region: 'Jepang',
-    prestige: 48,
-    fans: 18500,
-    lastShowRating: 3.9,
-    championName: 'Kenji "Zero" Takahashi',
-    championStyle: 'Striker',
-    championOvr: 86,
-    championSprite: {
-      skin: '#f2cba9',
-      hair: '#0f172a',
-      primary: '#1e293b',
-      secondary: '#38bdf8',
-      accent: '#f8fafc',
-      bootColor: '#020617',
-      build: 'athletic',
-      headgear: 'oni_mask',
-      attire: 'armor_vest',
-    },
+    tier: 'indie',
+    minPrestige: 17,
+    maxPrestige: 31,
+    minFans: 1600,
+    maxFans: 5200,
+    baseOvr: 72,
+    templates: [
+      {
+        name: 'Jakarta Underground Fighting',
+        short: 'JUF',
+        region: 'Indonesia',
+        champName: 'Guntur Malam',
+        style: 'Brawler',
+        sprite: {
+          skin: '#b8764b', hair: '#0f172a', primary: '#7f1d1d', secondary: '#fde047',
+          accent: '#f97316', bootColor: '#09090b', build: 'heavy', headgear: 'bandana_mask', attire: 'leather_jacket',
+        },
+      },
+      {
+        name: 'Lucha Azteca Barrio',
+        short: 'LAB',
+        region: 'Meksiko',
+        champName: 'El Fuego Dorado',
+        style: 'High-Flyer',
+        sprite: {
+          skin: '#d39a72', hair: '#0f172a', primary: '#d97706', secondary: '#dc2626',
+          accent: '#fef08a', bootColor: '#7c2d12', build: 'cruiser', headgear: 'lucha_mask', attire: 'lucha_suit', hasCape: true,
+        },
+      },
+      {
+        name: 'Surabaya Hardcore Syndicate',
+        short: 'SHS',
+        region: 'Indonesia',
+        champName: 'Bramantyo "Rantai"',
+        style: 'Brawler',
+        sprite: {
+          skin: '#cfa07a', hair: '#dc2626', primary: '#1e293b', secondary: '#ef4444',
+          accent: '#f97316', bootColor: '#09090b', build: 'heavy', headgear: 'mohawk', attire: 'street', hasScars: true,
+        },
+      },
+      {
+        name: 'Manila Storm Circuit',
+        short: 'MSC',
+        region: 'Asia Tenggara',
+        champName: 'Manny "Typhoon" Cruz',
+        style: 'Striker',
+        sprite: {
+          skin: '#c98e63', hair: '#0f172a', primary: '#0284c7', secondary: '#fde047',
+          accent: '#38bdf8', bootColor: '#0f172a', build: 'athletic', headgear: 'undercut', attire: 'tribal',
+        },
+      },
+    ],
   },
   {
-    id: 'rv-global',
-    name: 'Apex World Entertainment',
-    short: 'AWE',
-    region: 'Amerika',
-    prestige: 76,
-    fans: 52000,
-    lastShowRating: 4.2,
-    championName: 'Maximus Sterling',
-    championStyle: 'Showman',
-    championOvr: 90,
-    championSprite: {
-      skin: '#f6d2bd',
-      hair: '#facc15',
-      primary: '#7c3aed',
-      secondary: '#fde047',
-      accent: '#f8fafc',
-      bootColor: '#1e1b4b',
-      build: 'heavy',
-      headgear: 'crown_fade',
-      attire: 'trunks',
-      hasCape: true,
-    },
+    tier: 'national',
+    minPrestige: 38,
+    maxPrestige: 58,
+    minFans: 11000,
+    maxFans: 26000,
+    baseOvr: 82,
+    templates: [
+      {
+        name: 'Rising Sun Pro Dojo',
+        short: 'RSPD',
+        region: 'Jepang',
+        champName: 'Kenji "Zero" Takahashi',
+        style: 'Striker',
+        sprite: {
+          skin: '#f2cba9', hair: '#0f172a', primary: '#1e293b', secondary: '#38bdf8',
+          accent: '#f8fafc', bootColor: '#020617', build: 'athletic', headgear: 'oni_mask', attire: 'kimono',
+        },
+      },
+      {
+        name: 'Eurocatch Heritage',
+        short: 'ECH',
+        region: 'Eropa',
+        champName: 'Viktor Von Reich',
+        style: 'Technician',
+        sprite: {
+          skin: '#f6d2bd', hair: '#451a03', primary: '#0f766e', secondary: '#fde047',
+          accent: '#2dd4bf', bootColor: '#134e4a', build: 'athletic', headgear: 'crown_fade', attire: 'suit', hasSunglasses: true,
+        },
+      },
+      {
+        name: 'Seoul Star Arena',
+        short: 'SSA',
+        region: 'Korea Selatan',
+        champName: 'Jin "Phantom" Park',
+        style: 'High-Flyer',
+        sprite: {
+          skin: '#f4d2bc', hair: '#06b6d4', primary: '#4f46e5', secondary: '#22d3ee',
+          accent: '#e879f9', bootColor: '#1e1b4b', build: 'cruiser', headgear: 'cyber_helmet', attire: 'cyber_suit',
+        },
+      },
+    ],
+  },
+  {
+    tier: 'global',
+    minPrestige: 68,
+    maxPrestige: 88,
+    minFans: 36000,
+    maxFans: 78000,
+    baseOvr: 89,
+    templates: [
+      {
+        name: 'Apex World Entertainment',
+        short: 'AWE',
+        region: 'Amerika',
+        champName: 'Maximus Sterling',
+        style: 'Showman',
+        sprite: {
+          skin: '#f6d2bd', hair: '#facc15', primary: '#7c3aed', secondary: '#fde047',
+          accent: '#f8fafc', bootColor: '#1e1b4b', build: 'heavy', headgear: 'gold_crown', attire: 'trunks', hasCape: true, hasAura: true,
+        },
+      },
+      {
+        name: 'Titan Global Championship',
+        short: 'TGC',
+        region: 'Amerika',
+        champName: 'Brock "Colossus" Vance',
+        style: 'Powerhouse',
+        sprite: {
+          skin: '#efc2a4', hair: '#451a03', primary: '#991b1b', secondary: '#f8fafc',
+          accent: '#fbbf24', bootColor: '#09090b', build: 'giant', headgear: 'cowboy_hat', attire: 'armor_vest', hasShoulderPads: true,
+        },
+      },
+      {
+        name: 'Shogunate Grand Prix',
+        short: 'SGP',
+        region: 'Jepang',
+        champName: 'Ryujin Oda',
+        style: 'Striker',
+        sprite: {
+          skin: '#f0c8a8', hair: '#0f172a', primary: '#0f172a', secondary: '#ef4444',
+          accent: '#facc15', bootColor: '#020617', build: 'heavy', headgear: 'samurai_kabuto', attire: 'kimono', hasCape: true,
+        },
+      },
+    ],
   },
 ];
+
+export function generateRivalPromotions(
+  startingTier: StartingTier = 'backyard',
+  rng: () => number = Math.random
+): RivalPromotion[] {
+  const pickMany = <T,>(arr: T[], count: number): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, count);
+  };
+
+  // Pick 2 from each tier = 8 rival promotions spanning Backyard -> Global!
+  const rivals: RivalPromotion[] = [];
+  for (const bucket of RIVAL_POOL_BY_TIER) {
+    const chosen = pickMany(bucket.templates, 2);
+    chosen.forEach((tpl, idx) => {
+      // Ensure backyard tier starts strictly below every rival (player prestige = 6, min rival prestige >= 9)
+      const spread = bucket.maxPrestige - bucket.minPrestige;
+      const prestigeBase = bucket.minPrestige + Math.round((idx * 0.5 + rng() * 0.5) * spread);
+      const prestige = startingTier === 'backyard' ? Math.max(9, prestigeBase) : prestigeBase;
+      const fans = Math.round(
+        bucket.minFans + rng() * (bucket.maxFans - bucket.minFans)
+      );
+      const lastShowRating = Number(
+        Math.min(4.8, Math.max(2.0, 2.0 + (prestige / 100) * 2.3 + (rng() - 0.5) * 0.4)).toFixed(2)
+      );
+      rivals.push({
+        id: `rv-${bucket.tier}-${tpl.short.toLowerCase()}`,
+        name: tpl.name,
+        short: tpl.short,
+        region: tpl.region,
+        prestige,
+        fans,
+        lastShowRating,
+        championName: tpl.champName,
+        championStyle: tpl.style,
+        championOvr: Math.min(95, bucket.baseOvr + Math.floor(rng() * 5)),
+        championSprite: structuredClone(tpl.sprite),
+      });
+    });
+  }
+
+  return rivals.sort((a, b) => a.prestige - b.prestige);
+}
+
+export const INITIAL_RIVAL_PROMOTIONS: RivalPromotion[] = generateRivalPromotions('established', () => 0.5);
 
 export const DEFAULT_LOGO: PromotionLogo = {
   shape: 'shield',
@@ -1266,6 +1443,7 @@ export function createInitialGameState(
   options?: {
     startingTier?: StartingTier;
     logo?: PromotionLogo;
+    worldTitleName?: string;
   }
 ): GameState {
   const tier: StartingTier = options?.startingTier ?? 'backyard';
@@ -1488,7 +1666,7 @@ export function createInitialGameState(
   const championships: Championship[] = [
     {
       id: 'title-world',
-      name: `Sabuk Juara Dunia ${short}`,
+      name: options?.worldTitleName?.trim() || `Sabuk Juara Dunia ${short}`,
       tier: 'World',
       holderIds: championId ? [championId] : [],
       reignStartWeek: 1,
@@ -1583,7 +1761,7 @@ export function createInitialGameState(
     activeTournament: null,
     factions,
     tagChemistry: tier === 'established' ? { 'w-jagger|w-surya': 55, 'w-bima|w-garuda': 45 } : {},
-    rivalPromotions: structuredClone(INITIAL_RIVAL_PROMOTIONS),
+    rivalPromotions: generateRivalPromotions(tier),
     activeSponsorId: tier === 'established' ? 'sp-apparel' : null,
     ticketPriceMode: 'Standar',
     merchSalesByWrestler: {},

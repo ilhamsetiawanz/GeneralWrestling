@@ -1,5 +1,16 @@
 import React from 'react';
-import { Plus, Trash2, Play, Star, Award, Flame } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Play,
+  Star,
+  Award,
+  Flame,
+  ArrowUp,
+  ArrowDown,
+  Gamepad2,
+  Zap,
+} from 'lucide-react';
 import {
   BookedSlot,
   GameState,
@@ -37,6 +48,14 @@ const FINISHES: MatchFinish[] = [
 
 const INTENSITIES: MatchIntensity[] = ['Safe', 'Normal', 'All-Out'];
 
+function getPositionBadge(idx: number, total: number, isMainEvent: boolean): string {
+  if (isMainEvent) return '★ MAIN EVENT';
+  if (idx === 0) return 'Pembuka (Opener)';
+  if (idx === total - 1) return 'Penutup Card';
+  if (idx === total - 2 && total >= 3) return 'Co-Main';
+  return 'Midcard';
+}
+
 export const BookingView: React.FC<BookingViewProps> = ({
   state,
   onUpdateCard,
@@ -59,6 +78,8 @@ export const BookingView: React.FC<BookingViewProps> = ({
       finish: 'Clean Pinfall',
       intensity: 'Normal',
       titleOnTheLine: false,
+      playMode: 'sim',
+      playerSide: 'A',
     };
     onUpdateCard([...state.bookingCard, newSlot]);
   };
@@ -68,6 +89,15 @@ export const BookingView: React.FC<BookingViewProps> = ({
       .filter((s) => s.id !== id)
       .map((s, idx) => ({ ...s, slotIndex: idx }));
     onUpdateCard(remaining);
+  };
+
+  const moveSlotToIndex = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= state.bookingCard.length || fromIdx === toIdx) return;
+    const copy = [...state.bookingCard];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    const reindexed = copy.map((s, idx) => ({ ...s, slotIndex: idx }));
+    onUpdateCard(reindexed);
   };
 
   const updateSlot = (id: string, patch: Partial<BookedSlot>) => {
@@ -127,7 +157,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
             {getShowTitle(state.week, state.promotionShort)}
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Estimasi Kualitas Card: <strong className="text-amber-300 font-mono-num">{overallEst}★</strong>
+            Estimasi Kualitas Card: <strong className="text-amber-300 font-mono-num">{overallEst}★</strong> · Atur urutan segmen & pilih Mainkan atau Simulasi.
           </p>
         </div>
 
@@ -168,6 +198,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
           const hasVacantTitle = state.championships.some((c) => c.holderIds.length === 0);
           const p0 = state.roster.find((w) => w.id === slot.participantIds[0]);
           const p1 = state.roster.find((w) => w.id === slot.participantIds[needed === 4 ? 2 : 1]);
+          const isPromo = slot.matchType === 'Promo / Segmen Cerita';
+          const isPlayMode = !isPromo && slot.playMode === 'play';
+          const matchingTitles = state.championships.filter((c) =>
+            slot.matchType === 'Tag Team 2v2' ? c.tier === 'Tag' : c.tier !== 'Tag'
+          );
 
           return (
             <div
@@ -178,16 +213,52 @@ export const BookingView: React.FC<BookingViewProps> = ({
                   : 'border-slate-800 bg-slate-900'
               }`}
             >
-              {/* Slot Top Row */}
+              {/* Slot Top Row: Position Ordering + Main Event + Rating */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-xs font-extrabold text-slate-200">
-                    Segmen #{idx + 1}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveSlotToIndex(idx, idx - 1)}
+                      className="p-1.5 rounded-md hover:bg-slate-800 disabled:opacity-30 text-slate-300"
+                      title="Naikkan Posisi Segmen"
+                      aria-label="Naikkan Posisi Segmen"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <select
+                      value={idx}
+                      onChange={(e) => moveSlotToIndex(idx, Number(e.target.value))}
+                      className="bg-transparent text-xs font-extrabold text-white px-1 py-1 focus:outline-none"
+                      aria-label="Pilih Posisi Segmen"
+                    >
+                      {state.bookingCard.map((_, pos) => (
+                        <option key={pos} value={pos} className="bg-slate-900 text-white">
+                          Posisi #{pos + 1}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={idx === state.bookingCard.length - 1}
+                      onClick={() => moveSlotToIndex(idx, idx + 1)}
+                      className="p-1.5 rounded-md hover:bg-slate-800 disabled:opacity-30 text-slate-300"
+                      title="Turunkan Posisi Segmen"
+                      aria-label="Turunkan Posisi Segmen"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <span className="px-2 py-1 rounded bg-slate-800/80 text-[10px] font-bold text-sky-300">
+                    {getPositionBadge(idx, state.bookingCard.length, slot.isMainEvent)}
                   </span>
+
                   <button
                     type="button"
                     onClick={() => updateSlot(slot.id, { isMainEvent: !slot.isMainEvent })}
-                    className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                    className={`px-2 py-1 rounded text-[11px] font-bold border ${
                       slot.isMainEvent
                         ? 'bg-amber-400 text-slate-950 border-amber-300'
                         : 'bg-slate-950 text-slate-400 border-slate-700'
@@ -229,6 +300,64 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 </div>
               )}
 
+              {/* Play vs Sim Toggle Bar */}
+              {!isPromo && (
+                <div className="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateSlot(slot.id, { playMode: 'sim' })}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] border min-h-[34px] ${
+                        !isPlayMode
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5" /> Simulasi Otomatis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateSlot(slot.id, { playMode: 'play', playerSide: slot.playerSide ?? 'A' })}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] border min-h-[34px] ${
+                        isPlayMode
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" /> Mainkan Sendiri
+                    </button>
+                  </div>
+
+                  {isPlayMode && (
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="text-slate-400">Kontrol:</span>
+                      <button
+                        type="button"
+                        onClick={() => updateSlot(slot.id, { playerSide: 'A' })}
+                        className={`px-2 py-1 rounded font-bold border ${
+                          (slot.playerSide ?? 'A') === 'A'
+                            ? 'bg-sky-500 text-slate-950 border-sky-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        Sisi A
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSlot(slot.id, { playerSide: 'B' })}
+                        className={`px-2 py-1 rounded font-bold border ${
+                          slot.playerSide === 'B'
+                            ? 'bg-rose-500 text-white border-rose-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        Sisi B
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Controls Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
                 <div>
@@ -240,6 +369,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
                       updateSlot(slot.id, {
                         matchType: mt,
                         finish: mt === 'Promo / Segmen Cerita' ? 'Promo Confrontation' : slot.finish,
+                        playMode: mt === 'Promo / Segmen Cerita' ? 'sim' : slot.playMode,
                         titleOnTheLine: mt === 'Title Match' && (hasChamp || state.championId === null) ? true : slot.titleOnTheLine,
                       });
                     }}
@@ -252,7 +382,9 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-1">Pemenang (Script)</label>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    {isPlayMode ? 'Skenario Awal (Bisa Berubah)' : 'Pemenang (Script)'}
+                  </label>
                   <select
                     value={slot.winnerSide}
                     onChange={(e) => updateSlot(slot.id, { winnerSide: e.target.value as BookedSlot['winnerSide'] })}
@@ -336,7 +468,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
                   </select>
                 </div>
 
-                {(hasChamp || hasVacantTitle) && slot.matchType !== 'Promo / Segmen Cerita' && (
+                {(hasChamp || hasVacantTitle) && !isPromo && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -352,17 +484,15 @@ export const BookingView: React.FC<BookingViewProps> = ({
                     </button>
                     {(slot.titleOnTheLine || slot.matchType === 'Title Match') && (
                       <select
-                        value={slot.targetTitleId ?? (slot.matchType === 'Tag Team 2v2' ? 'title-tag' : 'title-world')}
+                        value={slot.targetTitleId ?? matchingTitles[0]?.id ?? 'title-world'}
                         onChange={(e) => updateSlot(slot.id, { targetTitleId: e.target.value, titleOnTheLine: true })}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-amber-200 text-xs min-h-[36px]"
                       >
-                        {state.championships
-                          .filter((c) => (slot.matchType === 'Tag Team 2v2' ? c.tier === 'Tag' : c.tier !== 'Tag'))
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} {c.holderIds.length === 0 ? '(Kosong)' : ''}
-                            </option>
-                          ))}
+                        {matchingTitles.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} {c.holderIds.length === 0 ? '(Kosong)' : ''}
+                          </option>
+                        ))}
                       </select>
                     )}
                   </div>

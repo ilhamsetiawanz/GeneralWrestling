@@ -26,6 +26,10 @@ describe('Pixel-Art Renderer & Logo Builder', () => {
       'move_aerial',
       'move_slam',
       'move_submission',
+      'downed',
+      'grapple',
+      'pinning',
+      'entrance',
     ] as const) {
       const grid = buildWrestlerPixelGrid({ dna: baseDna, state: anim, frame: 1, isChampion: true });
       expect(grid.w).toBe(24);
@@ -41,9 +45,23 @@ describe('Pixel-Art Renderer & Logo Builder', () => {
       'afro',
       'undercut',
       'twin_braids',
+      'demon_mask',
+      'wolf_hood',
+      'gold_crown',
+      'cowboy_hat',
+      'samurai_kabuto',
+      'dreadlocks',
     ] as const) {
       const grid = buildWrestlerPixelGrid({
-        dna: { ...baseDna, headgear },
+        dna: {
+          ...baseDna,
+          headgear,
+          attire: 'kimono',
+          hasSunglasses: true,
+          hasShoulderPads: true,
+          hasGloves: true,
+          hasAura: true,
+        },
         state: 'taunt',
         frame: 0,
       });
@@ -77,21 +95,48 @@ describe('Pixel-Art Renderer & Logo Builder', () => {
 });
 
 describe('Zero-to-Hero & Promoter Simulation Engine', () => {
-  it('starts from zero in backyard tier with no TV deal and vacant championship, then crowns inaugural champ', () => {
+  it('starts from zero in backyard tier at bottom league rank with custom title name and weekly press conference', () => {
     const state = createInitialGameState('Ring Belakang', 'Coach Arya', undefined, {
       startingTier: 'backyard',
+      worldTitleName: 'Sabuk Raja Gudang',
     });
 
     expect(state.venueTier).toBe('backyard');
     expect(state.tvDealPerWeek).toBe(0);
     expect(state.championId).toBeNull();
     expect(state.roster.length).toBe(4);
+    expect(state.championships[0].name).toBe('Sabuk Raja Gudang');
+    expect(state.rivalPromotions.length).toBe(8);
+    // All rivals start above backyard prestige (6) so player starts realistically at bottom rank
+    expect(state.rivalPromotions.every((r) => r.prestige > state.prestige)).toBe(true);
 
     const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.6);
     expect(report.tvRevenue).toBe(0);
     expect(report.tvViewers).toBe(0);
     expect(report.results[1].titleChanged).toBe(true);
+    expect(report.results[1].narrative?.length).toBeGreaterThanOrEqual(5);
     expect(nextState.championId).toBe(state.roster[0].id);
+    // Post-match press conference triggers even on non-PPV Week 1
+    expect(nextState.pendingPress?.length).toBeGreaterThan(0);
+  });
+
+  it('respects interactive match outcome overrides when player plays a match', () => {
+    const state = createInitialGameState('Ring Belakang', 'Coach Arya', undefined, {
+      startingTier: 'backyard',
+    });
+    const mainSlot = state.bookingCard[1];
+    // Script was A, but player played as B and won with 4.75★!
+    const { nextState, report } = runShowAndAdvanceWeek(state, () => 0.5, {
+      [mainSlot.id]: {
+        winnerSide: 'B',
+        finish: 'Submission',
+        rating: 4.75,
+      },
+    });
+    expect(report.results[1].winnerSide).toBe('B');
+    expect(report.results[1].finish).toBe('Submission');
+    expect(report.results[1].rating).toBe(4.75);
+    expect(nextState.championId).toBe(state.roster[1].id);
   });
 
   it('simulates established show, advances week, updates storyline heat, and tracks scouting', () => {
@@ -205,7 +250,7 @@ describe('Dialogue & Save Migration', () => {
     expect(migrated?.promoterProfile.name).toBe('Coach Bintang');
     expect(migrated?.logo.shape).toBeDefined();
     expect(migrated?.championships.length).toBe(3);
-    expect(migrated?.rivalPromotions.length).toBe(3);
+    expect(migrated?.rivalPromotions.length).toBe(8);
 
     const future = { ...state, version: SAVE_VERSION + 5 };
     expect(migrateGameState(future)).toBeNull();

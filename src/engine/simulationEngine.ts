@@ -4,6 +4,10 @@ import {
   Faction,
   GameState,
   InboxMessage,
+  MatchFinish,
+  MatchNarrativeStep,
+  MoveAnimType,
+  PixelAnimationState,
   PressQuestion,
   ShowReport,
   SimulatedSlotResult,
@@ -13,6 +17,13 @@ import {
   Wrestler,
   WrestlerAttributes,
 } from '../types/game';
+
+export interface MatchOutcomeOverride {
+  winnerSide: 'A' | 'B' | 'Draw';
+  finish?: MatchFinish;
+  rating?: number;
+  narrative?: MatchNarrativeStep[];
+}
 import {
   calculateOverall,
   generateRandomProspect,
@@ -182,51 +193,188 @@ export function predictSlotRating(
   return Math.min(5.0, Math.max(1.0, Number(rating.toFixed(2))));
 }
 
-function buildSlotHighlights(
+function mapMoveToAnimState(animType?: MoveAnimType): PixelAnimationState {
+  if (animType === 'aerial_leap') return 'move_aerial';
+  if (animType === 'power_slam') return 'move_slam';
+  if (animType === 'submission_hold') return 'move_submission';
+  return 'attack';
+}
+
+export function buildSlotNarrative(
   slot: BookedSlot,
   sideA: Wrestler[],
   sideB: Wrestler[],
   winnerSide: 'A' | 'B' | 'Draw',
+  finish: MatchFinish,
   rating: number
-): string[] {
+): MatchNarrativeStep[] {
   const aLead = sideA[0];
   const bLead = sideB[0];
   if (!aLead || !bLead) return [];
 
   if (slot.matchType === 'Promo / Segmen Cerita') {
     return [
-      `${aLead.name} mengambil mikrofon: "${aLead.catchphrase}"`,
-      `${bLead.name} memotong pembicaraan dengan tatapan tajam di atas ramp!`,
-      rating >= 3.8
-        ? 'Penonton bersorak riuh! Adu argumen ini memanaskan suasana arena.'
-        : 'Segmen berjalan cukup solid untuk membangun ketegangan.',
+      {
+        phaseLabel: 'Masuk Arena',
+        text: `${aLead.name} melangkah ke tengah ring sambil menggenggam mikrofon. Penonton langsung riuh!`,
+        animA: 'entrance',
+        animB: 'idle',
+      },
+      {
+        phaseLabel: 'Promo Pembuka',
+        text: `${aLead.name} berteriak lantang: "${aLead.catchphrase}" — menantang siapa saja yang berani maju!`,
+        animA: 'taunt',
+        animB: 'idle',
+      },
+      {
+        phaseLabel: 'Konfrontasi',
+        text: `MUSIK BERDENTUM! ${bLead.name} muncul memotong promo! Keduanya saling berhadapan hidung bertemu hidung di tengah kanvas.`,
+        animA: 'grapple',
+        animB: 'taunt',
+        effectText: 'TEGANG!',
+      },
+      {
+        phaseLabel: 'Klimaks Segmen',
+        text:
+          rating >= 3.8
+            ? `${bLead.name} mendorong mikrofon dan melayangkan ancaman keras! Penonton bergemuruh menanti duel mereka!`
+            : `Adu argumen berakhir panas saat staf keamanan melerai ${aLead.name} dan ${bLead.name}.`,
+        animA: winnerSide === 'A' ? 'victory' : 'taunt',
+        animB: winnerSide === 'B' ? 'victory' : 'taunt',
+      },
     ];
   }
 
   const winner = winnerSide === 'A' ? aLead : winnerSide === 'B' ? bLead : null;
   const loser = winnerSide === 'A' ? bLead : winnerSide === 'B' ? aLead : null;
+  const isAWinner = winnerSide === 'A';
+  const isDraw = winnerSide === 'Draw';
 
-  const lines = [
-    `Bel berbunyi! ${aLead.name} dan ${bLead.name} langsung beradu tempo di tengah ring.`,
-    `${bLead.name} melancarkan serangan khas dan nyaris meraih hitungan 2.9!`,
+  const stipLine =
+    slot.matchType === 'Steel Cage'
+      ? `Pintu kerangkeng baja dikunci rapat! Tak ada jalan kabur bagi ${aLead.name} maupun ${bLead.name}!`
+      : slot.matchType === 'Ladder Match'
+        ? `Tangga besi berdiri menjulang di sudut ring—sabuk kejuaraan berkilau di atas sana!`
+        : slot.matchType === 'No DQ / Hardcore'
+          ? `Laga tanpa aturan! Kursi besi dan meja kayu sudah menanti di sisi ring.`
+          : slot.matchType === 'Tag Team 2v2'
+            ? `Laga Tag Team! Rekan di apron siap menerima tag panas kapan saja.`
+            : `Bel berbunyi nyaring! ${aLead.name} dan ${bLead.name} saling mengunci tatapan sebelum bentrok di tengah ring.`;
+
+  const winAnim = mapMoveToAnimState(winner?.customMove?.animType);
+  const winMoveName = winner?.customMove?.name || winner?.finisher || 'Finisher Pamungkas';
+
+  const steps: MatchNarrativeStep[] = [
+    {
+      phaseLabel: '1 · Pembukaan & Lockup',
+      text: stipLine,
+      animA: 'grapple',
+      animB: 'grapple',
+      refState: 'stand',
+    },
+    {
+      phaseLabel: '2 · Jual Beli Serangan',
+      text: `${aLead.name} membuka keunggulan dengan rangkaian serangan ${aLead.style}, namun ${bLead.name} membalas cepat dengan bantingan keras ke kanvas!`,
+      animA: 'attack',
+      animB: 'hit',
+      refState: 'stand',
+      effectText: 'BAM!',
+    },
+    {
+      phaseLabel: '3 · Near Fall 2.9!',
+      text: `${bLead.name} menggempur sudut ring lalu mencoba menutup laga lebih cepat! Wasit menepuk mat: 1... 2... NYARIS 3! ${aLead.name} mengangkat bahu di detik terakhir!`,
+      animA: 'downed',
+      animB: 'pinning',
+      refState: 'count2',
+      effectText: '2.9!',
+    },
+    {
+      phaseLabel: '4 · Kebangkitan & Momentum',
+      text:
+        slot.intensity === 'All-Out'
+          ? `TEMPO GILA! Kedua petarung bertukar pukulan di tengah sorakan berdiri penonton! Tidak ada yang mau tumbang malam ini!`
+          : `Penonton mulai bersorak ritmis! ${winner ? winner.name : aLead.name} menangkap celah serangan balik dan membalikkan momentum!`,
+      animA: isAWinner ? 'taunt' : 'hit',
+      animB: isAWinner ? 'hit' : 'taunt',
+      refState: 'stand',
+      shake: true,
+    },
   ];
 
-  if (slot.finish === 'Interference / Curang' && winner) {
-    lines.push(`Kacau! Gangguan dari luar ring membuat wasit teralihkan sebelum ${winner.name} mencuri kemenangan!`);
-  } else if (slot.finish === 'DQ / Chaos') {
-    lines.push('Wasit kehilangan kendali! Kedua pegulat bertarung liar hingga bel diskualifikasi berbunyi.');
-  } else if (slot.finish === 'Time Limit Draw') {
-    lines.push('Kedua petarung habis-habisan hingga batas waktu berakhir! Penonton berdiri memberi tepuk tangan.');
+  if (finish === 'Interference / Curang' && winner && loser) {
+    steps.push({
+      phaseLabel: '5 · Gangguan Luar Ring!',
+      text: `KACAU! Perhatian wasit teralihkan ke sisi apron! ${winner.name} memanfaatkan momen kotor untuk menjatuhkan ${loser.name} dengan ${winMoveName}!`,
+      animA: isAWinner ? winAnim : 'hit',
+      animB: isAWinner ? 'hit' : winAnim,
+      refState: 'stand',
+      effectText: 'CURANG!',
+      moveBanner: winMoveName,
+      shake: true,
+    });
+  } else if (finish === 'DQ / Chaos') {
+    steps.push({
+      phaseLabel: '5 · Kekacauan Total!',
+      text: `Kedua petarung membabi buta menghajar satu sama lain hingga mengabaikan hitungan wasit! Kursi melayang di atas ring!`,
+      animA: 'attack',
+      animB: 'attack',
+      refState: 'signal',
+      effectText: 'CHAOS!',
+      shake: true,
+    });
+  } else if (finish === 'Time Limit Draw') {
+    steps.push({
+      phaseLabel: '5 · Detik-Detik Terakhir',
+      text: `${aLead.name} dan ${bLead.name} saling beradu jurus penutup secara bersamaan! Keduanya ambruk ke kanvas kelelahan!`,
+      animA: 'downed',
+      animB: 'downed',
+      refState: 'stand',
+      effectText: 'DRAW!',
+      shake: true,
+    });
   } else if (winner && loser) {
-    lines.push(`KLIMAKS! ${winner.name} mengeksekusi ${winner.finisher} telak ke arah ${loser.name}! 1... 2... 3!`);
+    steps.push({
+      phaseLabel: '5 · Jurus Finisher!',
+      text: `INI DIA! ${winner.name} mengunci posisi dan menghantamkan ${winMoveName} TELAK tepat di jantung pertahanan ${loser.name}!`,
+      animA: isAWinner ? winAnim : 'hit',
+      animB: isAWinner ? 'hit' : winAnim,
+      refState: 'stand',
+      effectText: 'CRUSH!',
+      moveBanner: winMoveName,
+      shake: true,
+    });
   }
 
-  return lines;
+  if (isDraw) {
+    steps.push({
+      phaseLabel: '6 · Hasil Resmi',
+      text: `BEL BERBUNYI! Wasit menyatakan pertandingan berakhir imbang (${finish}). Penonton memberi tepuk tangan atas duel keras ${rating.toFixed(1)}★!`,
+      animA: 'taunt',
+      animB: 'taunt',
+      refState: 'signal',
+      effectText: 'SERI!',
+    });
+  } else if (winner && loser) {
+    const isSub = finish === 'Submission';
+    steps.push({
+      phaseLabel: isSub ? '6 · Kuncian Menyerah!' : '6 · Hitungan 1-2-3!',
+      text: isSub
+        ? `${loser.name} tak kuasa menahan sakit dan MENYERAH (TAP OUT)! Wasit menghentikan laga! ${winner.name} menang (${rating.toFixed(1)}★)!`
+        : `${winner.name} mengunci bahu ${loser.name}! Wasit menghitung: 1... 2... 3!! ${winner.name} meraih kemenangan gemilang (${rating.toFixed(1)}★)!`,
+      animA: isAWinner ? 'victory' : 'downed',
+      animB: isAWinner ? 'downed' : 'victory',
+      refState: isSub ? 'signal' : 'count3',
+      effectText: isSub ? 'TAP!' : '3!!',
+    });
+  }
+
+  return steps;
 }
 
 export function runShowAndAdvanceWeek(
   state: GameState,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  overrides?: Record<string, MatchOutcomeOverride>
 ): { nextState: GameState; report: ShowReport } {
   const next = structuredClone(state) as GameState;
   const ppv = isPPVWeek(state.week);
@@ -249,6 +397,8 @@ export function runShowAndAdvanceWeek(
 
     sideA.concat(sideB).forEach((w) => usedWrestlerIds.add(w.id));
 
+    const slotOverride = overrides?.[slot.id];
+
     const predicted = predictSlotRating(
       slot,
       next.roster,
@@ -258,26 +408,31 @@ export function runShowAndAdvanceWeek(
       next.factions
     );
     const variance = (rng() - 0.45) * 0.5;
-    const rating = Math.min(5.0, Math.max(1.0, Number((predicted + variance).toFixed(2))));
+    const rating = slotOverride?.rating !== undefined
+      ? Math.min(5.0, Math.max(1.0, Number(slotOverride.rating.toFixed(2))))
+      : Math.min(5.0, Math.max(1.0, Number((predicted + variance).toFixed(2))));
 
-    // Finish adjustment for Creative Control if booked to lose
-    let actualWinner = slot.winnerSide;
+    // Finish adjustment for Creative Control if booked to lose (unless player played it manually)
+    let actualWinner = slotOverride ? slotOverride.winnerSide : slot.winnerSide;
+    const actualFinish = slotOverride?.finish ?? slot.finish;
     const losingSide = actualWinner === 'A' ? sideB : actualWinner === 'B' ? sideA : [];
-    for (const loser of losingSide) {
-      if (loser.contract.clauses.includes('Creative Control') && loser.morale < 65 && rng() < 0.45) {
-        newInbox.push({
-          id: `msg-cc-${state.week}-${loser.id}`,
-          week: state.week,
-          sender: loser.name,
-          senderWrestlerId: loser.id,
-          category: 'Backstage',
-          title: `${loser.name} Memakai Hak Creative Control!`,
-          body: `${loser.name} menolak kalah bersih malam ini dan memaksa hasil berakhir tanpa pemenang/curang demi menjaga reputasinya.`,
-          read: false,
-          actionTab: 'roster',
-          actionWrestlerId: loser.id,
-        });
-        actualWinner = 'Draw';
+    if (!slotOverride) {
+      for (const loser of losingSide) {
+        if (loser.contract.clauses.includes('Creative Control') && loser.morale < 65 && rng() < 0.45) {
+          newInbox.push({
+            id: `msg-cc-${state.week}-${loser.id}`,
+            week: state.week,
+            sender: loser.name,
+            senderWrestlerId: loser.id,
+            category: 'Backstage',
+            title: `${loser.name} Memakai Hak Creative Control!`,
+            body: `${loser.name} menolak kalah bersih malam ini dan memaksa hasil berakhir tanpa pemenang/curang demi menjaga reputasinya.`,
+            read: false,
+            actionTab: 'roster',
+            actionWrestlerId: loser.id,
+          });
+          actualWinner = 'Draw';
+        }
       }
     }
 
@@ -468,6 +623,11 @@ export function runShowAndAdvanceWeek(
       power: 80,
     } : undefined);
 
+    const narrative =
+      slotOverride?.narrative && slotOverride.narrative.length > 0
+        ? slotOverride.narrative
+        : buildSlotNarrative(slot, sideA, sideB, actualWinner, actualFinish, rating);
+
     results.push({
       slotId: slot.id,
       matchType: slot.matchType,
@@ -477,7 +637,7 @@ export function runShowAndAdvanceWeek(
       sideAIds: sideA.map((w) => w.id),
       sideBIds: sideB.map((w) => w.id),
       winnerSide: actualWinner,
-      finish: slot.finish,
+      finish: actualFinish,
       rating,
       crowdHeat,
       storylineHeatGain,
@@ -485,7 +645,8 @@ export function runShowAndAdvanceWeek(
       newChampionId,
       winnerMove,
       injuryOccurredId,
-      highlights: buildSlotHighlights(slot, sideA, sideB, actualWinner, rating),
+      highlights: narrative.map((s) => s.text),
+      narrative,
       summary: `${sideA.map((w) => w.name).join(' & ')} vs ${sideB
         .map((w) => w.name)
         .join(' & ')} — Rating ${rating.toFixed(1)}★`,
@@ -766,55 +927,76 @@ export function runShowAndAdvanceWeek(
     });
   }
 
-  // Post-PPV Press Conference trigger
-  if (ppv) {
+  // Post-Match / Post-Show Press Conference trigger (every show!)
+  if (results.length > 0) {
+    const mainOrTop = results.find((r) => r.isMainEvent) ?? results[results.length - 1];
     const leadStory = next.storylines.find((s) => s.active);
+    const winnerLabel =
+      mainOrTop.winnerSide === 'A'
+        ? mainOrTop.sideANames.join(' & ')
+        : mainOrTop.winnerSide === 'B'
+          ? mainOrTop.sideBNames.join(' & ')
+          : 'Kedua kubu';
+
+    const matchQuestionText = mainOrTop.titleChanged
+      ? `Selamat atas ${showName}! ${winnerLabel} baru saja merebut Sabuk Juara (${mainOrTop.rating.toFixed(1)}★). Bagaimana rencana Anda untuk sang juara baru?`
+      : mainOrTop.winnerSide === 'Draw'
+        ? `Laga utama ${mainOrTop.sideANames.join(' & ')} vs ${mainOrTop.sideBNames.join(' & ')} berakhir imbang (${mainOrTop.finish}). Apakah akan ada tanding ulang?`
+        : `Usai kemenangan ${winnerLabel} di laga ${mainOrTop.sideANames.join(' & ')} vs ${mainOrTop.sideBNames.join(' & ')} (${mainOrTop.rating.toFixed(1)}★), apa langkah ${next.promotionShort} berikutnya?`;
+
     const press: PressQuestion[] = [
       {
-        id: `pq-1-${state.week}`,
+        id: `pq-match-${state.week}`,
         reporter: 'Rizal — Warta Kanvas',
-        question: `Promotor ${next.promoterProfile.name}, ${showName} meraih ${overallRating.toFixed(1)}★. Apa target Anda bulan depan?`,
+        question: matchQuestionText,
         options: [
           {
-            label: '"Kami akan mendominasi rating dan menantang promosi rival!"',
+            label: '"Ini baru permulaan! Kami siap menantang standar lebih tinggi pekan depan!"',
             prestigeDelta: 2,
-            moraleDelta: 0,
-            fanDelta: 350,
+            moraleDelta: 1,
+            fanDelta: ppv ? 350 : 180,
             heatBoost: 6,
-            replyQuote: 'Pernyataan berani ini memicu sorakan media dan meningkatkan eksposur!',
+            replyQuote: 'Komentar percaya diri Anda memanaskan antusiasme fans dan media!',
           },
           {
-            label: '"Semua kredit untuk kerja keras seluruh pegulat di ruang ganti."',
+            label: '"Salute untuk penampilan luar biasa para pegulat di atas kanvas malam ini."',
             prestigeDelta: 1,
             moraleDelta: 5,
-            fanDelta: 150,
-            heatBoost: 0,
-            replyQuote: 'Moral ruang ganti langsung terdongkrak oleh pujian publik Anda.',
+            fanDelta: ppv ? 180 : 90,
+            heatBoost: 2,
+            replyQuote: 'Moral seluruh pegulat di ruang ganti ikut meningkat mendengar pujian Anda.',
           },
         ],
       },
     ];
-    if (leadStory) {
+
+    if (leadStory || ppv) {
       press.push({
-        id: `pq-2-${state.week}`,
+        id: `pq-story-${state.week}`,
         reporter: 'Sinta — Gulat Weekly',
-        question: `Bagaimana kelanjutan rivalitas panas "${leadStory.title}" setelah malam ini?`,
+        question: leadStory
+          ? `Bagaimana kelanjutan rivalitas panas "${leadStory.title}" setelah hasil malam ini?`
+          : `Dengan rating keseluruhan ${overallRating.toFixed(1)}★ di ${showName}, apa pesan Anda bagi promosi rival?`,
         options: [
           {
-            label: '"Belum selesai! Pekan depan tensinya akan jauh lebih brutal."',
-            prestigeDelta: 0,
+            label: leadStory
+              ? '"Belum selesai! Pekan depan tensinya akan jauh lebih brutal."'
+              : '"Kami akan terus naik peringkat dan melampaui promosi mana pun!"',
+            prestigeDelta: ppv ? 2 : 1,
             moraleDelta: 2,
-            fanDelta: 200,
-            heatBoost: 10,
-            replyQuote: `Heat alur cerita "${leadStory.title}" melonjak +10!`,
+            fanDelta: ppv ? 240 : 120,
+            heatBoost: leadStory ? 10 : 0,
+            replyQuote: leadStory
+              ? `Heat alur cerita "${leadStory.title}" melonjak +10!`
+              : 'Pernyataan tajam Anda langsung menjadi headline media gulat!',
           },
           {
-            label: '"Biarkan mereka menyelesaikannya secara profesional di atas mat."',
+            label: '"Biarkan persaingan berlanjut secara sportif demi menghibur penonton."',
             prestigeDelta: 1,
-            moraleDelta: 3,
+            moraleDelta: 4,
             fanDelta: 100,
             heatBoost: 4,
-            replyQuote: 'Pendekatan klasik yang disukai para penggemar gulat teknis.',
+            replyQuote: 'Pendekatan profesional yang diapresiasi jurnalis dan pegulat.',
           },
         ],
       });

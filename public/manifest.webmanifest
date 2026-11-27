@@ -1,0 +1,32 @@
+{
+  "name": "Gulat Manager 26 — Pixel Wrestling Promoter Sim",
+  "short_name": "Gulat Manager",
+  "description": "Simulator promotor gulat pixel-art ala manajemen tim: atur booking card, alur cerita, negosiasi kontrak, scouting, dan tanding di atas ring.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0f19",
+  "theme_color": "#0b0f19",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

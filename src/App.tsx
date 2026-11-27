@@ -43,6 +43,7 @@ import { loadGameState, saveGameState, clearSavedGame } from './engine/saveSyste
 import {
   advanceTournamentMatch,
   createTournament,
+  MatchOutcomeOverride,
   runShowAndAdvanceWeek,
 } from './engine/simulationEngine';
 import { soundEngine } from './engine/soundEngine';
@@ -71,6 +72,11 @@ import { WrestlerDetailModal } from './components/WrestlerDetailModal';
 import { ContractNegotiationModal } from './components/ContractNegotiationModal';
 import { MatchArenaModal } from './components/MatchArenaModal';
 import { PressConferenceModal } from './components/PressConferenceModal';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
@@ -110,12 +116,29 @@ export function App() {
     isChampion?: boolean;
   } | null>(null);
 
-  const [activeShowPlayback, setActiveShowPlayback] = useState<{
-    report: ShowReport;
-    preShowRoster: Wrestler[];
-  } | null>(null);
+  const [activeShowPreState, setActiveShowPreState] = useState<GameState | null>(null);
+  const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const res = await installPromptEvent.userChoice;
+    if (res.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+      showToast('Aplikasi Gulat Manager berhasil dipasang!');
+    }
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -153,12 +176,14 @@ export function App() {
     options: {
       startingTier: StartingTier;
       logo: PromotionLogo;
+      worldTitleName?: string;
       openWrestlerCreator?: boolean;
     }
   ) => {
     const fresh = createInitialGameState(promotionName, promoterProfile.name, promoterProfile, {
       startingTier: options.startingTier,
       logo: options.logo,
+      worldTitleName: options.worldTitleName,
     });
     saveGameState(fresh);
     setSavedSnapshot(fresh);
@@ -408,10 +433,54 @@ export function App() {
   };
 
   const handleRunShow = () => {
-    const preRoster = structuredClone(state.roster);
-    const { nextState, report } = runShowAndAdvanceWeek(state);
+    setActiveShowPreState(structuredClone(state));
+  };
+
+  const handleFinalizeShow = (overrides: Record<string, MatchOutcomeOverride>): ShowReport => {
+    const baseState = activeShowPreState ?? state;
+    const { nextState, report } = runShowAndAdvanceWeek(baseState, Math.random, overrides);
     setState(nextState);
-    setActiveShowPlayback({ report, preShowRoster: preRoster });
+    return report;
+  };
+
+  const handleRenameChampionship = (titleId: string, newName: string) => {
+    setState((prev) => ({
+      ...prev,
+      championships: prev.championships.map((c) => (c.id === titleId ? { ...c, name: newName } : c)),
+    }));
+    showToast(`Nama gelar diubah menjadi "${newName}"!`);
+  };
+
+  const handleCreateChampionship = (name: string, tier: 'World' | 'Midcard' | 'Tag') => {
+    setState((prev) => ({
+      ...prev,
+      championships: [
+        ...prev.championships,
+        {
+          id: `title-custom-${Date.now()}`,
+          name,
+          tier,
+          holderIds: [],
+          reignStartWeek: prev.week,
+          defenses: 0,
+          history: [],
+        },
+      ],
+    }));
+    showToast(`Sabuk baru "${name}" berhasil dibuat!`);
+  };
+
+  const handleDeleteChampionship = (titleId: string) => {
+    setState((prev) => {
+      const nextTitles = prev.championships.filter((c) => c.id !== titleId);
+      const allChampIds = new Set(nextTitles.flatMap((c) => c.holderIds));
+      return {
+        ...prev,
+        championships: nextTitles,
+        roster: prev.roster.map((w) => ({ ...w, isChampion: allChampIds.has(w.id) })),
+      };
+    });
+    showToast('Sabuk gelar dihapus.');
   };
 
   const handleCreateStoryline = (story: Storyline) => {
@@ -619,6 +688,8 @@ export function App() {
         savedGame={savedSnapshot}
         onContinueSaved={handleContinueSaved}
         onStartNewCareer={handleStartNewCareer}
+        canInstallPwa={Boolean(installPromptEvent)}
+        onInstallPwa={handleInstallPwa}
       />
     );
   }
@@ -786,6 +857,9 @@ export function App() {
               onClearTournament={() => setState((prev) => ({ ...prev, activeTournament: null }))}
               onInductHallOfFame={handleInductHallOfFame}
               onForbiddenDoorMatch={handleForbiddenDoorMatch}
+              onRenameChampionship={handleRenameChampionship}
+              onCreateChampionship={handleCreateChampionship}
+              onDeleteChampionship={handleDeleteChampionship}
             />
           )}
           {activeTab === 'training' && (
@@ -817,6 +891,8 @@ export function App() {
               onSignSponsor={handleSignSponsor}
               onChangeTicketMode={handleChangeTicketMode}
               onToggleSound={handleToggleSound}
+              canInstallPwa={Boolean(installPromptEvent)}
+              onInstallPwa={handleInstallPwa}
             />
           )}
         </main>
@@ -932,20 +1008,21 @@ export function App() {
         />
       )}
 
-      {activeShowPlayback && (
+      {activeShowPreState && (
         <MatchArenaModal
-          report={activeShowPlayback.report}
-          roster={activeShowPlayback.preShowRoster}
-          venueTier={state.venueTier}
-          logo={state.logo}
-          sponsorColor={SPONSOR_CATALOG.find((s) => s.id === state.activeSponsorId)?.color}
-          onClose={() => setActiveShowPlayback(null)}
+          preShowState={activeShowPreState}
+          sponsorColor={SPONSOR_CATALOG.find((s) => s.id === activeShowPreState.activeSponsorId)?.color}
+          onFinalizeShow={handleFinalizeShow}
+          onClose={() => setActiveShowPreState(null)}
         />
       )}
 
-      {!activeShowPlayback && state.pendingPress && state.pendingPress.length > 0 && (
+      {!activeShowPreState && state.pendingPress && state.pendingPress.length > 0 && (
         <PressConferenceModal
           questions={state.pendingPress}
+          showName={state.showHistory[0]?.showName}
+          isPPV={state.showHistory[0]?.isPPV}
+          promoterProfile={state.promoterProfile}
           onAnswer={handleAnswerPress}
           onClose={() => setState((prev) => ({ ...prev, pendingPress: null }))}
         />

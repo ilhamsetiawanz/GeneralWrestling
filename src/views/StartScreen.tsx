@@ -39,9 +39,12 @@ interface StartScreenProps {
     options: {
       startingTier: StartingTier;
       logo: PromotionLogo;
+      worldTitleName?: string;
       openWrestlerCreator?: boolean;
     }
   ) => void;
+  canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
 }
 
 const STYLES = Object.keys(STYLE_STAT_PRESETS) as WrestlingStyle[];
@@ -51,6 +54,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   savedGame,
   onContinueSaved,
   onStartNewCareer,
+  canInstallPwa,
+  onInstallPwa,
 }) => {
   const [step, setStep] = useState<'welcome' | 'promotion' | 'logo' | 'promoter'>(
     savedGame ? 'welcome' : 'promotion'
@@ -58,6 +63,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
   const [startingTier, setStartingTier] = useState<StartingTier>('backyard');
   const [promotionName, setPromotionName] = useState('Ring Belakang Nusantara');
+  const [worldTitleName, setWorldTitleName] = useState('');
   const [logo, setLogo] = useState<PromotionLogo>({ ...DEFAULT_LOGO });
 
   const [promoterName, setPromoterName] = useState('Coach Arya');
@@ -88,6 +94,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     onStartNewCareer(promotionName.trim() || 'Ring Belakang Nusantara', profile, {
       startingTier,
       logo,
+      worldTitleName: worldTitleName.trim() || undefined,
       openWrestlerCreator,
     });
   };
@@ -106,6 +113,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto">
             Mulai dari nol di belakang ring atau sirkuit indie: rancang logo promosi, ciptakan karakter promotor & pegulat pixel art, kejar kontrak TV, dan kuasai dunia gulat!
           </p>
+          {canInstallPwa && onInstallPwa && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onInstallPwa}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-300 font-bold text-xs min-h-[38px]"
+              >
+                + Pasang Aplikasi (PWA) di HP / Desktop
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Step 0: Saved Career Choice */}
@@ -238,6 +256,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   value={promoterName}
                   onChange={(e) => setPromoterName(e.target.value)}
                   placeholder="Contoh: Coach Arya"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-400 min-h-[44px]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Nama Sabuk Gelar Utama Perusahaan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={worldTitleName}
+                  onChange={(e) => setWorldTitleName(e.target.value)}
+                  placeholder={`Default: Sabuk Juara Dunia ${promoShort}`}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-400 min-h-[44px]"
                 />
               </div>

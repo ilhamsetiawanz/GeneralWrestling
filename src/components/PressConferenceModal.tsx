@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { Mic2, CheckCircle2 } from 'lucide-react';
-import { PressQuestion } from '../types/game';
+import { Mic2, CheckCircle2, SkipForward } from 'lucide-react';
+import { PressQuestion, PromoterProfile } from '../types/game';
+import { PixelSpriteCanvas } from './PixelSpriteCanvas';
 
 interface PressConferenceModalProps {
   questions: PressQuestion[];
+  showName?: string;
+  isPPV?: boolean;
+  promoterProfile?: PromoterProfile;
   onAnswer: (effects: {
     prestigeDelta: number;
     moraleDelta: number;
@@ -15,6 +19,9 @@ interface PressConferenceModalProps {
 
 export const PressConferenceModal: React.FC<PressConferenceModalProps> = ({
   questions,
+  showName,
+  isPPV = false,
+  promoterProfile,
   onAnswer,
   onClose,
 }) => {
@@ -27,14 +34,31 @@ export const PressConferenceModal: React.FC<PressConferenceModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-3">
       <div className="w-full max-w-lg bg-slate-900 border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl">
-        <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center gap-2">
-          <Mic2 className="w-4 h-4 text-amber-400" />
-          <div>
-            <div className="text-[10px] font-bold uppercase text-amber-400">
-              KONFERENSI PERS PASCA-PPV ({idx + 1}/{questions.length})
+        <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {promoterProfile ? (
+              <div className="p-1 rounded-lg bg-slate-900 border border-slate-800 shrink-0">
+                <PixelSpriteCanvas dna={promoterProfile.sprite} state={quote ? 'taunt' : 'idle'} size={40} fps={4} />
+              </div>
+            ) : (
+              <Mic2 className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase text-amber-400 truncate">
+                {isPPV ? 'KONFERENSI PERS PASCA-PPV' : 'KONFERENSI PERS PASCA-PERTANDINGAN'} ({idx + 1}/{questions.length})
+              </div>
+              <div className="text-xs font-bold text-white truncate">
+                {current.reporter} {showName ? `· ${showName}` : ''}
+              </div>
             </div>
-            <div className="text-xs font-bold text-white">{current.reporter}</div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 shrink-0"
+          >
+            <SkipForward className="w-3.5 h-3.5" /> Lewati
+          </button>
         </div>
 
         <div className="p-4 space-y-3 text-xs sm:text-sm">

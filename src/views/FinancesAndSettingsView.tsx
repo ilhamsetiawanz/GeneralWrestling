@@ -29,6 +29,8 @@ interface FinancesAndSettingsViewProps {
   onSignSponsor: (sponsor: SponsorDeal) => void;
   onChangeTicketMode: (mode: TicketPriceMode) => void;
   onToggleSound: () => void;
+  canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
 }
 
 const TICKET_MODES: { id: TicketPriceMode; label: string; desc: string }[] = [
@@ -47,6 +49,8 @@ export const FinancesAndSettingsView: React.FC<FinancesAndSettingsViewProps> = (
   onSignSponsor,
   onChangeTicketMode,
   onToggleSound,
+  canInstallPwa,
+  onInstallPwa,
 }) => {
   const [promoName, setPromoName] = useState(state.promotionName);
   const [promoterName, setPromoterName] = useState(state.promoterName);
@@ -346,6 +350,15 @@ export const FinancesAndSettingsView: React.FC<FinancesAndSettingsViewProps> = (
           >
             <Home className="w-4 h-4" /> Layar Awal
           </button>
+          {canInstallPwa && onInstallPwa && (
+            <button
+              type="button"
+              onClick={onInstallPwa}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs min-h-[44px]"
+            >
+              <Download className="w-4 h-4" /> Pasang Aplikasi (PWA)
+            </button>
+          )}
         </div>
       </div>
 

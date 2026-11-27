@@ -28,14 +28,26 @@ export type HeadgearStyle =
   | 'crown_fade'
   | 'afro'
   | 'undercut'
-  | 'twin_braids';
+  | 'twin_braids'
+  | 'demon_mask'
+  | 'wolf_hood'
+  | 'gold_crown'
+  | 'cowboy_hat'
+  | 'samurai_kabuto'
+  | 'dreadlocks';
 
 export type AttireStyle =
   | 'trunks'
   | 'tights'
   | 'singlet'
   | 'street'
-  | 'armor_vest';
+  | 'armor_vest'
+  | 'kimono'
+  | 'lucha_suit'
+  | 'suit'
+  | 'leather_jacket'
+  | 'cyber_suit'
+  | 'tribal';
 
 export type PixelAnimationState =
   | 'idle'
@@ -45,7 +57,11 @@ export type PixelAnimationState =
   | 'victory'
   | 'move_aerial'
   | 'move_slam'
-  | 'move_submission';
+  | 'move_submission'
+  | 'downed'
+  | 'grapple'
+  | 'pinning'
+  | 'entrance';
 
 export type MoveCategory = 'Strike' | 'Grapple' | 'Aerial' | 'Submission';
 
@@ -96,6 +112,11 @@ export interface PixelSpriteDNA {
   hasCape?: boolean;
   hasFacePaint?: boolean;
   hasScars?: boolean;
+  hasSunglasses?: boolean;
+  hasShoulderPads?: boolean;
+  hasGloves?: boolean;
+  hasAura?: boolean;
+  hasBeard?: boolean;
 }
 
 export interface WrestlerAttributes {
@@ -243,6 +264,19 @@ export interface BookedSlot {
   titleOnTheLine: boolean;
   targetTitleId?: string;
   forbiddenDoorGuestName?: string;
+  playMode?: 'sim' | 'play';
+  playerSide?: 'A' | 'B';
+}
+
+export interface MatchNarrativeStep {
+  phaseLabel: string;
+  text: string;
+  animA: PixelAnimationState;
+  animB: PixelAnimationState;
+  refState?: 'stand' | 'count1' | 'count2' | 'count3' | 'signal';
+  effectText?: string;
+  moveBanner?: string;
+  shake?: boolean;
 }
 
 export interface SimulatedSlotResult {
@@ -263,6 +297,7 @@ export interface SimulatedSlotResult {
   winnerMove?: CustomMove;
   injuryOccurredId?: string;
   highlights: string[];
+  narrative?: MatchNarrativeStep[];
   summary: string;
 }
 
